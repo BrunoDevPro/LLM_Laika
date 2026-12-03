@@ -1,0 +1,59 @@
+# Sugestões de mensagem no WhatsApp (teste fechado)
+
+Ideia: um modelo pequeno (o de 50M) treinado com conversas exportadas do WhatsApp, com autorização de quem participa,
+que sugere a continuação da mensagem que o usuário está digitando, a partir do contato ou grupo e das mensagens
+anteriores. Combinado em 03/12/2026. Feito até agora: **passo 1** (conversor e avaliação offline). Passos 2 e 3 ainda não.
+
+## Passo 1 — conversor e avaliação offline (feito)
+
+- `tools/whatsapp.py`: lê as exportações (.txt ou .zip; Android ou iPhone; português ou inglês) e grava os exemplos.
+  - Cada mensagem de texto vira um exemplo. O prompt tem a conversa, as mensagens anteriores (até 15, das últimas 12 h,
+    cortadas para caber na janela do modelo) e "Próxima mensagem: <pessoa>"; a resposta é a mensagem dela.
+  - **Todas as pessoas viram alvo:** o modelo aprende como a conversa funciona e o jeito de cada uma. No app, a próxima é
+    sempre a do usuário, e a geração para no fim da mensagem: o modelo não "responde pelos outros". `--so` restringe os
+    alvos a algumas pessoas, se isso atrapalhar.
+  - Formato do prompt: `data_utils.whatsapp_prompt` (um app precisa montar exatamente o mesmo texto).
+  - O fim de cada conversa (10%) fica para teste, separado por tempo, não sorteado.
+- `tools/avaliar_whatsapp.py`: no teste, mede se a próxima palavra, as próximas 3 e o resto da mensagem batem com o que a
+  pessoa escreveu, com 0, 1 e 3 palavras já digitadas. `--eu "Nome"` mede também só as mensagens do usuário (o que o app
+  vai sugerir). `--base` avalia o pré-treino, para comparar.
+- `tools/teste_whatsapp.py`: testes do conversor com conversas inventadas.
+
+```bash
+python tools/whatsapp.py <pasta com as exportações> --saida data/whatsapp --checkpoints checkpoints
+python finetune.py --qa data/whatsapp/treino --no-rag --history-share 0 --sft-max 0 --conhecimento 0 \
+    --wiki-leitura 0 --wiki-mb 0 --wiki-qa 0 --synthetic 2000
+python tools/avaliar_whatsapp.py --checkpoints checkpoints --teste data/whatsapp/teste --eu "Seu nome"
+```
+
+Conferido em CPU (03/12) com exportações inventadas nos três formatos e um modelo `tiny`: o conversor separa, limpa e
+mascara; o fine-tuning roda com o `finetune.py` de sempre; a avaliação mede certo (um "oráculo" que devolve a mensagem
+certa dá 100% em tudo). Os números do `tiny` não dizem nada sobre o 50M.
+
+**Decodificação:** no primeiro token de uma sugestão, nem o `<|end|>` nem o espaço sozinho (`Ġ`). Depois do
+`<|assistant|>`, o espaço solto é o token mais provável (no treino ele vem antes do `<|end|>`), e a escolha gulosa
+terminava em seguida, com a sugestão vazia. O app precisa da mesma regra.
+
+## Privacidade
+
+- Telefones, e-mails, CPFs e links viram `<telefone>`, `<email>`, `<cpf>` e `<link>`; mensagens apagadas e avisos do
+  sistema saem; mídias viram `<mídia>` no contexto e nunca são alvo. Os nomes ficam (o modelo precisa saber quem fala).
+- `data/whatsapp/` está no `.gitignore`: as conversas não vão para o Git (o repositório é público).
+- **Na tela, só números.** No Colab pelo app, o que uma célula imprime vai para o registro do GitHub Actions, que é
+  público. Os nomes ficam em `relatorio.txt` (conversor) e os exemplos em `checkpoints/avaliacao/whatsapp_*.json`
+  (avaliação), no Drive.
+- **Nunca publique o modelo treinado** (Versões e backups → Publicar, ou Modelos prontos → Publicar no GitHub): ele pode
+  repetir trechos das conversas.
+
+## Passo 2 — fine-tuning do 50M no Colab (a fazer)
+
+Uma opção na célula 4 (ou célula própria) que roda o conversor sobre `Drive/LLM_Laika/whatsapp/` (onde ficam as
+exportações), o fine-tuning com as opções acima, num PROJETO próprio com `PARTIR_DE` = o projeto do 50M, e a avaliação.
+Custo estimado: poucas unidades (alguns milhões de tokens). O 50M tem janela de 512: ~10 a 15 mensagens de contexto.
+
+## Passo 3 — app (a fazer, só se o passo 2 der números bons)
+
+Serviço de acessibilidade que lê a conversa aberta no WhatsApp (contato, mensagens pelo lado do balão, o que está sendo
+digitado), janela de sugestão por cima e cache de atenção guardado entre as sugestões (sem ele, ler 300 a 450 tokens de
+contexto levaria dezenas de segundos no celular). Sem teclado próprio, sem captura de tela, nunca envia sozinho. No
+Android 13+, um app instalado fora da loja precisa de "Permitir configurações restritas" para ligar a acessibilidade.

@@ -789,6 +789,28 @@ def wants_rag(question):
     return bool(content_words(question))
 
 
+# ---------- WhatsApp (sugestões de mensagem; tools/whatsapp.py) ----------
+# O modelo vê o nome do grupo ou do contato, as últimas mensagens (quem escreveu e o quê) e de quem é a próxima
+# mensagem, e escreve a mensagem dessa pessoa. No treino, todas as pessoas da conversa viram alvo (o modelo aprende o
+# jeito de cada uma); no app, a próxima é sempre a do usuário, e o que ele já digitou vai depois do <|assistant|>.
+# Um app que monte o prompt precisa usar exatamente este texto.
+WHATSAPP_MIDIA = "<mídia>"
+WHATSAPP_PROXIMA = "Próxima mensagem: "
+
+
+def whatsapp_prompt(chat, grupo, mensagens, falante):
+    """Texto da mensagem do usuário no modo WhatsApp. mensagens: [(nome, texto), ...], da mais antiga para a mais
+    nova. Ex.:
+        WhatsApp, grupo "Família"
+        [Ana] bom dia gente
+        [Bruno] bom dia!
+        Próxima mensagem: Ana
+    """
+    cabecalho = f'WhatsApp, grupo "{chat}"' if grupo else f"WhatsApp, conversa com {chat}"
+    linhas = [cabecalho] + [f"[{nome}] {texto}" for nome, texto in mensagens] + [WHATSAPP_PROXIMA + falante]
+    return "\n".join(linhas)
+
+
 def rag_question(question, context):
     """Formato usado no fine-tuning e no chat quando há contexto."""
     return f"Contexto: {context}\nPergunta: {question}"
