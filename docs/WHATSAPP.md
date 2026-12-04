@@ -14,6 +14,13 @@ anteriores. Combinado em 03/12/2026. Feito até agora: **passo 1** (conversor e 
     alvos a algumas pessoas, se isso atrapalhar.
   - Formato do prompt: `data_utils.whatsapp_prompt` (um app precisa montar exatamente o mesmo texto).
   - O fim de cada conversa (10%) fica para teste, separado por tempo, não sorteado.
+- **Conversas anonimizadas, sem data** (04/12): as exportações passam antes por outra sessão, que troca os nomes, tira
+  data e hora, põe cada resposta logo depois da mensagem que ela responde e tira as mídias (e as mensagens sobre elas
+  sem contexto seguro). O arquivo fica com `Nome: mensagem` por linha e uma linha em branco quando o papo muda. O
+  conversor reconhece esse formato sozinho (`analisar_sem_data`, quando quase nenhuma linha tem data) e dá a cada
+  mensagem um horário inventado (1 minuto depois da anterior; 1 dia depois de uma linha em branco), para o `--horas`
+  continuar separando os papos. Remetente = nome com maiúscula que começa pelo menos duas linhas, fora "Obs:" e afins
+  (`NAO_PESSOA`); confira as pessoas no `relatorio.txt`.
 - `tools/avaliar_whatsapp.py`: no teste, mede se a próxima palavra, as próximas 3 e o resto da mensagem batem com o que a
   pessoa escreveu, com 0, 1 e 3 palavras já digitadas. `--eu "Nome"` mede também só as mensagens do usuário (o que o app
   vai sugerir). `--base` avalia o pré-treino, para comparar.

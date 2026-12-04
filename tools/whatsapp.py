@@ -3,7 +3,8 @@
     python tools/whatsapp.py <pasta com as exportações> --saida data/whatsapp --checkpoints checkpoints
 
 Lê os .txt (e .zip com o .txt dentro) da pasta, no formato do Android ("17/11/2026 21:10 - Ana: oi") ou do iPhone
-("[17/11/2026, 21:10:05] Ana: oi"), em português ou inglês, e grava:
+("[17/11/2026, 21:10:05] Ana: oi"), em português ou inglês, ou já anonimizados sem data ("Ana: oi", uma linha em
+branco quando o papo muda; ver analisar_sem_data), e grava:
   saida/treino/whatsapp_NN.jsonl   exemplos de treino, uma lista [[prompt, resposta]] por linha (o finetune.py lê
                                    como as conversas de data/qa: python finetune.py --qa saida/treino ...)
   saida/teste/whatsapp_NN.jsonl    o fim de cada conversa (a fração --teste final), para tools/avaliar_whatsapp.py
@@ -27,7 +28,7 @@ import json
 import re
 import sys
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -97,6 +98,47 @@ def titulo_da_conversa(nome_arquivo):
     return re.sub(r"\s*\(\d+\)$", "", nome).strip() or nome_arquivo
 
 
+REMETENTE = re.compile(r"^([^\W\d_][^:\n]{0,39}): (.*)$")
+# Começos de linha com ": " que não são pessoas ("Obs: leva o bolo", dentro de uma mensagem de várias linhas).
+NAO_PESSOA = {"obs", "ps", "p.s", "ok", "nota", "atenção", "atencao", "importante", "lembrete", "aviso", "dica", "data",
+              "hora", "horário", "horario", "local", "endereço", "endereco", "valor", "preço", "preco", "total", "pix",
+              "link", "pergunta", "resposta", "detalhe", "update", "edit", "tema", "assunto", "motivo", "onde",
+              "quando", "quem", "resumo", "spoiler", "lista", "cardápio", "cardapio", "ingredientes", "regras"}
+
+
+def analisar_sem_data(texto):
+    """Conversa anonimizada, sem data e hora: "Nome: mensagem" por linha, as linhas seguintes sem "Nome: " continuam a
+    mensagem, e uma linha em branco separa os papos. Como o conversor usa o horário para saber quais mensagens são do
+    mesmo papo (--horas), cada mensagem ganha um horário inventado: 1 minuto depois da anterior, e 1 dia depois quando
+    vem depois de uma linha em branco. Um remetente é um nome com maiúscula que começa pelo menos duas linhas ("obs:"
+    ou "Obs:" numa mensagem de várias linhas não vira pessoa: NAO_PESSOA). As pessoas encontradas vão para o relatório."""
+    linhas = INVISIVEIS.sub("", texto).replace("\r\n", "\n").split("\n")
+    contagem = {}
+    for linha in linhas:
+        m = REMETENTE.match(linha)
+        if m:
+            contagem[m.group(1).strip()] = contagem.get(m.group(1).strip(), 0) + 1
+    pessoas = {n for n, c in contagem.items()
+               if c >= 2 and len(n.split()) <= 4 and n[0].isupper() and n.lower() not in NAO_PESSOA}
+    quando, brutas, pausa = datetime(2000, 1, 1), [], False
+    for linha in linhas:
+        m = REMETENTE.match(linha)
+        if m and m.group(1).strip() in pessoas:
+            quando = quando + (timedelta(days=1) if pausa else timedelta(minutes=1))
+            brutas.append([quando, m.group(1).strip(), m.group(2)])
+            pausa = False
+        elif not linha.strip():
+            pausa = True
+        elif brutas:
+            brutas[-1][2] += "\n" + linha  # mensagem de várias linhas
+    mensagens = []
+    for quando, nome, corpo in brutas:
+        corpo = limpar(corpo)
+        if corpo:
+            mensagens.append({"quando": quando, "nome": nome, "texto": corpo})
+    return mensagens
+
+
 def analisar(texto):
     """Mensagens [{quando, nome, texto}] na ordem do arquivo, sem os avisos do sistema e as apagadas."""
     brutas = []
@@ -106,6 +148,8 @@ def analisar(texto):
             brutas.append([m.groups(), m.group(8)])
         elif brutas:
             brutas[-1][1] += "\n" + linha  # mensagem de várias linhas
+    if len(brutas) < 0.1 * sum(1 for l in texto.split("\n") if l.strip()):
+        return analisar_sem_data(texto)  # quase nenhuma linha com data: a conversa anonimizada, sem data
     # Dia/mês ou mês/dia? Um valor acima de 12 decide; sem pista, o brasileiro (dia primeiro).
     dia_primeiro = not any(int(g[1]) > 12 for g, _ in brutas) or any(int(g[0]) > 12 for g, _ in brutas)
     mensagens = []
