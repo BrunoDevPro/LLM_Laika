@@ -126,6 +126,9 @@ parser.add_argument("--val-fraction", type=float, default=0.1)
 parser.add_argument("--patience", type=int, default=2)
 parser.add_argument("--dropout", type=float, default=0.1)
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--sem-amostras", action="store_true",
+                    help="não mostra as respostas de teste (célula 8: o registro do Colab pelo app é público, e um "
+                         "modelo treinado com conversas do WhatsApp pode repetir trechos delas)")
 args = parser.parse_args()
 
 random.seed(args.seed)
@@ -655,6 +658,8 @@ SAMPLE_PROMPTS = [
 
 @torch.no_grad()
 def show_samples():
+    if args.sem_amostras:
+        return
     model.eval()
     for question in SAMPLE_PROMPTS:
         prompt, source = build_prompt(question, tokenizer, block, rag, None, max_new_tokens=60)
