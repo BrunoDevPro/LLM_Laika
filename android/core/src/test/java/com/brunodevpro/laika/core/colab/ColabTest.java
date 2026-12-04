@@ -49,7 +49,7 @@ class ColabTest {
     @Test
     void celulasDoNotebook() throws IOException {
         List<Caderno.Celula> cs = Caderno.ler(caderno());
-        assertEquals(8, cs.size());
+        assertEquals(9, cs.size());
         Caderno.Celula c3 = cs.get(3);
         assertEquals(3, c3.numero);
         assertEquals("PRÉ-TREINO", c3.nome);
@@ -213,7 +213,7 @@ class ColabTest {
         GitHub g = new GitHub(base, "dono/repo", "tok");
         assertEquals("main", g.ramoPrincipal());
         assertTrue(g.temWorkflow());
-        assertEquals(8, Caderno.ler(g.caderno("meu-ramo")).size());
+        assertEquals(9, Caderno.ler(g.caderno("meu-ramo")).size());
 
         long id = g.disparar("main", "4,6", "T4", "{\"4\": {\"EPOCAS\": 3}}", "#ab12cd");
         assertEquals(12345678901L, id);

@@ -328,7 +328,7 @@ def dados_da_verificacao(check):
 class TesteCaderno(unittest.TestCase):
     def test_notebook_de_verdade(self):
         cel = {c.numero: c for c in lc.ler_caderno(os.path.join(lc.RAIZ, "colab.ipynb"))}
-        self.assertEqual(sorted(cel), [0, 1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(sorted(cel), [0, 1, 2, 3, 4, 5, 6, 7, 8])
         self.assertTrue(cel[0].so_navegador and cel[5].so_navegador)
         self.assertFalse(any(cel[n].so_navegador for n in (1, 2, 3, 4, 6, 7)))
         self.assertEqual([c.nome for c in cel.values()][1:5], ["PREPARAR", "DADOS", "PRÉ-TREINO", "FINE-TUNING"])

@@ -2,7 +2,7 @@
 
 Ideia: um modelo pequeno (o de 50M) treinado com conversas exportadas do WhatsApp, com autorização de quem participa,
 que sugere a continuação da mensagem que o usuário está digitando, a partir do contato ou grupo e das mensagens
-anteriores. Combinado em 03/12/2026. Feito até agora: **passo 1** (conversor e avaliação offline). Passos 2 e 3 ainda não.
+anteriores. Combinado em 03/12/2026. Feito até agora: **passos 1 e 2** (conversor, avaliação offline e a célula 8 do Colab). O passo 3 (app) ainda não.
 
 ## Passo 1 — conversor e avaliação offline (feito)
 
@@ -52,11 +52,19 @@ terminava em seguida, com a sugestão vazia. O app precisa da mesma regra.
 - **Nunca publique o modelo treinado** (Versões e backups → Publicar, ou Modelos prontos → Publicar no GitHub): ele pode
   repetir trechos das conversas.
 
-## Passo 2 — fine-tuning do 50M no Colab (a fazer)
+## Passo 2 — fine-tuning do 50M no Colab (feito em 04/12, falta rodar)
 
-Uma opção na célula 4 (ou célula própria) que roda o conversor sobre `Drive/LLM_Laika/whatsapp/` (onde ficam as
-exportações), o fine-tuning com as opções acima, num PROJETO próprio com `PARTIR_DE` = o projeto do 50M, e a avaliação.
-Custo estimado: poucas unidades (alguns milhões de tokens). O 50M tem janela de 512: ~10 a 15 mensagens de contexto.
+Célula **8) WHATSAPP** do `colab.ipynb` (aparece sozinha na tela Treinar do app). Na célula 1, um PROJETO só dela
+(ex.: `laika whatsapp`) com `PARTIR_DE` = o projeto do 50M (copia o pré-treino e o tokenizer). A célula 8:
+- lê as conversas anonimizadas de `Meu Drive/LLM_Laika/whatsapp/` e roda o conversor (`data/whatsapp`, na máquina);
+- faz o fine-tuning com `--qa data/whatsapp/treino --no-rag --history-share 0 --sft-max 0 --conhecimento 0
+  --wiki-leitura 0 --wiki-mb 0 --wiki-qa 0 --synthetic 2000 --sem-amostras` (`EPOCAS`, padrão 2);
+- avalia o pré-treino (`COMPARAR_COM_PRE_TREINO`) e o fine-tuning com `--eu` = `EU` (o nome do usuário nas
+  conversas anonimizadas).
+Para nada das conversas ir ao registro público: `finetune.py --sem-amostras` não mostra as respostas de teste. E a
+célula grava `checkpoints/NAO_PUBLICAR` na pasta do projeto: a célula 6 se recusa a exportar esse projeto (o zip
+viraria um artefato público no GitHub). Conferido em CPU com um `tiny` e uma conversa inventada (04/12).
+Primeira conversa real: 26.705 mensagens de 8 pessoas → 23.993 exemplos de treino e 2.668 de teste.
 
 ## Passo 3 — app (a fazer, só se o passo 2 der números bons)
 
