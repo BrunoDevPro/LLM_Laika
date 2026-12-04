@@ -44,6 +44,9 @@ Carolina Mendes: kkkk vi
 
 Marcos: bom dia
 Renato Dias: bom dia
+Carolina Mendes: kkkk 6767676767 de 2023-2024
+Marcos: anota 41 99876-5432
+Renato Dias: anotado
 """
 
 
@@ -71,12 +74,14 @@ class TesteWhatsapp(unittest.TestCase):
 
     def test_sem_data(self):
         msgs = W.analisar(SEM_DATA)
-        self.assertEqual([m["nome"] for m in msgs],
+        self.assertEqual([m["nome"] for m in msgs][:6],
                          ["Carolina Mendes", "Marcos", "Renato Dias", "Carolina Mendes", "Marcos", "Renato Dias"])
         self.assertEqual(msgs[1]["texto"], "@Carolina vou sim, me liga xxxxx-xxxx\nobs: levo a bola")  # várias linhas
         self.assertEqual(msgs[2]["texto"], "Marcos tu viu o placar de ontem?\nObs: é sério")
         self.assertEqual((msgs[1]["quando"] - msgs[0]["quando"]).total_seconds(), 60)
         self.assertGreaterEqual((msgs[4]["quando"] - msgs[3]["quando"]).days, 1)  # linha em branco = outro papo
+        self.assertEqual(msgs[-3]["texto"], "kkkk 6767676767 de 2023-2024")  # não são telefones
+        self.assertEqual(msgs[-2]["texto"], "anota <telefone>")
         exs, _ = W.exemplos(msgs, "Turma", True, lambda s: len(s) // 4, 512, horas=12)
         bom_dia = [p for i, p, r in exs if r == "bom dia" and msgs[i]["nome"] == "Renato Dias"][0]
         self.assertNotIn("placar", bom_dia)  # o papo anterior não entra no contexto

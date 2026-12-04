@@ -56,6 +56,16 @@ TELEFONE = re.compile(r"(?<![\w@<])\+?\d[\d\s().-]{7,}\d")
 MENCAO_NUMERO = re.compile(r"@\d{8,}")
 
 
+ANOS = re.compile(r"^(19|20)\d\d\s*[-/]\s*(19|20)\d\d$")
+
+
+def parece_telefone(trecho):
+    """8 ou mais algarismos, menos períodos de anos ("2023-2024") e números de brincadeira com 1 ou 2 algarismos
+    repetidos ("55555555", "6767676767", "666 666 666")."""
+    digitos = [c for c in trecho if c.isdigit()]
+    return len(digitos) >= 8 and not ANOS.match(trecho.strip()) and len(set(digitos)) > 2
+
+
 def limpar(texto):
     """Texto da mensagem já limpo, WHATSAPP_MIDIA, ou None (apagada ou vazia)."""
     texto = INVISIVEIS.sub("", texto).replace(" ", " ").replace("\xa0", " ")
@@ -68,7 +78,7 @@ def limpar(texto):
     texto = EMAIL.sub("<email>", texto)
     texto = CPF.sub("<cpf>", texto)
     texto = MENCAO_NUMERO.sub("@<telefone>", texto)
-    texto = TELEFONE.sub(lambda m: "<telefone>" if sum(c.isdigit() for c in m.group(0)) >= 8 else m.group(0), texto)
+    texto = TELEFONE.sub(lambda m: "<telefone>" if parece_telefone(m.group(0)) else m.group(0), texto)
     linhas = [" ".join(l.split()) for l in texto.split("\n")]
     return "\n".join(l for l in linhas if l).strip() or None
 
@@ -110,7 +120,7 @@ def analisar_sem_data(texto):
     """Conversa anonimizada, sem data e hora: "Nome: mensagem" por linha, as linhas seguintes sem "Nome: " continuam a
     mensagem, e uma linha em branco separa os papos. Como o conversor usa o horário para saber quais mensagens são do
     mesmo papo (--horas), cada mensagem ganha um horário inventado: 1 minuto depois da anterior, e 1 dia depois quando
-    vem depois de uma linha em branco. Um remetente é um nome com maiúscula que começa pelo menos duas linhas ("obs:"
+    vem depois de uma linha em branco. Um remetente é um nome com maiúscula que começa pelo menos três linhas ("obs:"
     ou "Obs:" numa mensagem de várias linhas não vira pessoa: NAO_PESSOA). As pessoas encontradas vão para o relatório."""
     linhas = INVISIVEIS.sub("", texto).replace("\r\n", "\n").split("\n")
     contagem = {}
@@ -119,7 +129,7 @@ def analisar_sem_data(texto):
         if m:
             contagem[m.group(1).strip()] = contagem.get(m.group(1).strip(), 0) + 1
     pessoas = {n for n, c in contagem.items()
-               if c >= 2 and len(n.split()) <= 4 and n[0].isupper() and n.lower() not in NAO_PESSOA}
+               if c >= 3 and len(n.split()) <= 4 and n[0].isupper() and n.lower() not in NAO_PESSOA}
     quando, brutas, pausa = datetime(2000, 1, 1), [], False
     for linha in linhas:
         m = REMETENTE.match(linha)
