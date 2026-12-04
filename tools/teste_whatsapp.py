@@ -35,6 +35,16 @@ tudo certo pro sábado?
 """
 IPHONE = "\n".join(f"‎[18/11/2026, 09:{m:02d}:05] {'Mãe' if m % 2 else 'Bruno'}: mensagem {m}" for m in range(12))
 INGLES = "\n".join(f"11/20/26, {1 + m % 12}:{m:02d} PM - {'Eve' if m % 2 else 'Bruno'}: hi {m}" for m in range(12))
+SEM_DATA = """Carolina Mendes: alguém vai no jogo amanhã?
+Marcos: @Carolina vou sim, me liga xxxxx-xxxx
+obs: levo a bola
+Renato Dias: Marcos tu viu o placar de ontem?
+Obs: é sério
+Carolina Mendes: kkkk vi
+
+Marcos: bom dia
+Renato Dias: bom dia
+"""
 
 
 class TesteWhatsapp(unittest.TestCase):
@@ -58,6 +68,18 @@ class TesteWhatsapp(unittest.TestCase):
         en = W.analisar(INGLES)
         self.assertEqual(len(en), 12)
         self.assertEqual((en[0]["quando"].month, en[0]["quando"].day, en[0]["quando"].hour), (11, 20, 13))  # 1 PM
+
+    def test_sem_data(self):
+        msgs = W.analisar(SEM_DATA)
+        self.assertEqual([m["nome"] for m in msgs],
+                         ["Carolina Mendes", "Marcos", "Renato Dias", "Carolina Mendes", "Marcos", "Renato Dias"])
+        self.assertEqual(msgs[1]["texto"], "@Carolina vou sim, me liga xxxxx-xxxx\nobs: levo a bola")  # várias linhas
+        self.assertEqual(msgs[2]["texto"], "Marcos tu viu o placar de ontem?\nObs: é sério")
+        self.assertEqual((msgs[1]["quando"] - msgs[0]["quando"]).total_seconds(), 60)
+        self.assertGreaterEqual((msgs[4]["quando"] - msgs[3]["quando"]).days, 1)  # linha em branco = outro papo
+        exs, _ = W.exemplos(msgs, "Turma", True, lambda s: len(s) // 4, 512, horas=12)
+        bom_dia = [p for i, p, r in exs if r == "bom dia" and msgs[i]["nome"] == "Renato Dias"][0]
+        self.assertNotIn("placar", bom_dia)  # o papo anterior não entra no contexto
 
     def test_titulo(self):
         self.assertEqual(W.titulo_da_conversa("Conversa do WhatsApp com Família Silva"), "Família Silva")
