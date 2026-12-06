@@ -225,6 +225,7 @@ def caderno_de_teste():
         celula('''
 # 1) PREPARAR: atalhos
 RAMO = "main"  #@param {type:"string"}
+TPU = "não"  #@param ["não", "v6e-1", "v5e-1"]
 import os, subprocess
 CONTENT = os.environ["LAIKA_CONTENT"]
 def rodar(c):
@@ -533,6 +534,12 @@ class TesteDePontaAPonta(unittest.TestCase):
         self.assertEqual(codigo, 0, saida)
         self.assertIn("new None tpu=v6e1", self.eventos())
         self.assertEqual(self.check()["conclusion"], "success")
+
+    def test_campo_tpu_da_celula_1(self):
+        codigo, saida = self.rodar("2", parametros='{"1": {"TPU": "v6e-1"}}', gpu="A100")
+        self.assertEqual(codigo, 0, saida)
+        self.assertIn("new None tpu=v6e1", self.eventos())
+        self.assertIn("liga a TPU V6E1 em vez de A100", saida)
 
     def test_sem_maquina_livre(self):
         codigo, saida = self.rodar("2", gpu="A100", FAKE_503="1")

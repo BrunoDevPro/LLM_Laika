@@ -788,6 +788,13 @@ def principal(argv=None):
         except ValueError:
             raise Falha("os parâmetros não são um JSON válido") from None
         escolhidas = escolher_celulas(ler_caderno(args.caderno), args.celulas, parametros, args.ramo)
+        # Campo TPU da célula 1: liga a TPU no lugar da GPU escolhida (assim os apps que só conhecem as GPUs
+        # também pedem a TPU, porque o app lê os campos do colab.ipynb do GitHub).
+        tpu = str((parametros.get("1") or {}).get("TPU", "")).replace("-", "").upper()
+        if tpu in TPUS:
+            if args.gpu.upper() != tpu:
+                log(f"Campo TPU da célula 1: liga a TPU {tpu} em vez de {args.gpu}.")
+            args.gpu = tpu
     except Falha as e:
         log(f"Pedido inválido: {e}")  # antes de ligar qualquer máquina
         g = GitHub()
