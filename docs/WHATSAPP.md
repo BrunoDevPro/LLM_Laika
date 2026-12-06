@@ -55,7 +55,8 @@ terminava em seguida, com a sugestão vazia. O app precisa da mesma regra.
 ## Passo 2 — fine-tuning do 50M no Colab (feito em 04/12, falta rodar)
 
 Célula **8) WHATSAPP** do `colab.ipynb` (aparece sozinha na tela Treinar do app). Na célula 1, um PROJETO só dela
-(ex.: `laika whatsapp`) com `PARTIR_DE` = o projeto do 50M (copia o pré-treino e o tokenizer). A célula 8:
+(ex.: `laika whatsapp`) com `PARTIR_DE` = `Laika Breeze` (o 50M só existe como release do app no GitHub: a célula 1
+baixa o zip e converte o pré-treino de volta com `tools/recuperar_do_app.py`). A célula 8:
 - lê as conversas anonimizadas de `Meu Drive/LLM_Laika/whatsapp/` e roda o conversor (`data/whatsapp`, na máquina);
 - faz o fine-tuning com `--qa data/whatsapp/treino --no-rag --history-share 0 --sft-max 0 --conhecimento 0
   --wiki-leitura 0 --wiki-mb 0 --wiki-qa 0 --synthetic 2000 --sem-amostras` (`EPOCAS`, padrão 2);
