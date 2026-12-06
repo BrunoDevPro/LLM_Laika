@@ -420,6 +420,17 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
     Também em 17/11: "Você foi treinada do zero?" recebia "Não. Eu aprendi português do zero..." (`identidade4.py`), o
     mesmo "Não" contraditório das respostas de sim ou não da avaliação; agora é "Sim.".
 
+47. **Laika 2 e a chave no repositório** (06/12, app 0.19.0-alpha): os APKs até a 0.18.1 eram assinados com a chave de
+    depuração do container que os montava; o container foi apagado, a chave junto, e o APK 0.18.2 não instalou por cima.
+    O usuário não quis desinstalar. Agora o app é **"Laika 2"** (`applicationId com.brunodevpro.laika2`, ao lado do
+    antigo) e é assinado **sempre** com `android/laika.keystore` (no repositório de propósito, pedido do usuário; senha
+    `laika-app`, apelido `laika`; SHA-256 2F:92:D8:BD:...:5F:E5). **Nunca** gere outra chave nem assine com a de
+    depuração. Os assets (`app/src/main/assets`, fora do Git) saem dos checkpoints com `exportar_modelo.py` ou, sem eles,
+    do release "Laika Tiny" (é o "De Fábrica"). Antes de mandar um APK, confira a assinatura com `apksigner verify
+    --print-certs`. O Android SDK não vem no container: baixe as command-line tools de dl.google.com e instale
+    `platforms;android-35` e `build-tools;35.0.0`. Sem APK novo, mudanças no Colab podem chegar ao app por campos
+    `#@param` do `colab.ipynb` (o app lê o notebook do GitHub), como o campo TPU da célula 1.
+
 46. **TPU pelo TorchTPU** (06/12, pedido do usuário: a v6e-1 gasta ~5 unidades/h e é mais rápida; ele vai usá-la nos
     treinos de 300–500M). O PyTorch/XLA parou na 2.9 (o torch está na 2.15) e o Google recomenda o TorchTPU para tudo que
     é novo; com ele o código é o mesmo da GPU, trocando "cuda" por "tpu". Na primeira vez, rode um treino curto e confira
@@ -576,6 +587,9 @@ permissiva) daria um resultado bem melhor, mas o projeto deixaria de ser "do zer
 - Pediu antes: pré-treino com no máximo ~15 mil steps (no preset atual), fine-tuning com menos épocas que antes,
   muitos exemplos escritos à mão, citação `*Título` no RAG.
 - Quando pedir "só analise" ou "não implemente", não altere código.
+- (06/12) Pense em tudo antes de fazer (consequências, se há um jeito mais fácil) e pergunte quando houver uma
+  decisão dele; não entregue algo que ele não consiga usar (ex.: um APK que não instala por cima). Ele fica estressado
+  com retrabalho.
 - Commits: o usuário é o autor; mensagens em português explicando o porquê.
 
 ## 11. Sugestão de primeiro pedido no Claude Code

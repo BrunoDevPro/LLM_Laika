@@ -7,18 +7,34 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.brunodevpro.laika"
+        // "Laika 2" (06/12/2026): a chave que assinava o app "com.brunodevpro.laika" se perdeu com o container que
+        // montava os APKs; um app com outra chave não instala por cima dele. Este é um app novo, ao lado do antigo,
+        // e assinado sempre com android/laika.keystore (no repositório): as próximas versões atualizam por cima.
+        applicationId "com.brunodevpro.laika2"
         minSdk 26
         targetSdk 35
-        versionCode 29
-        versionName "0.18.2-alpha"
+        versionCode 30
+        versionName "0.19.0-alpha"
+    }
+
+    // A chave do app fica no repositório (público de propósito: o que importa é ela nunca mais se perder).
+    // NUNCA troque esta chave: um APK assinado com outra não atualiza o app instalado.
+    signingConfigs {
+        laika {
+            storeFile rootProject.file("laika.keystore")
+            storePassword "laika-app"
+            keyAlias "laika"
+            keyPassword "laika-app"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.laika
+        }
         release {
             minifyEnabled false
-            // Assinado com a chave de depuração da máquina: dá para instalar direto (fora da Play Store).
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.laika
         }
     }
 

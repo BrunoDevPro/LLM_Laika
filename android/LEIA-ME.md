@@ -211,9 +211,15 @@ cd android && LAIKA_CHECKPOINTS=../checkpoints LAIKA_LIVROS=<pasta com um livro 
 #    -> android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Os arquivos gerados no passo 1 (`app/src/main/assets/`) não vão para o Git, como os checkpoints.
-O APK é assinado com a chave de depuração da máquina que o montou: para atualizar o app por cima,
-monte sempre na mesma máquina (ou desinstale antes; a memória e o índice importado se perdem).
+Os arquivos gerados no passo 1 (`app/src/main/assets/`) não vão para o Git, como os checkpoints. Sem os checkpoints,
+use o modelo de fábrica do release "Laika Tiny": `chat.bin` → `laika_chat.bin`, `base.bin` → `laika_base.bin`,
+`tokenizer.txt`, e o índice pequeno com `exportar_modelo.export_mini_rag`.
+
+**Assinatura:** desde a 0.19.0 o APK é sempre assinado com `android/laika.keystore` (no repositório, senha `laika-app`,
+apelido `laika`), configurado no `app/build.gradle`. Nunca troque essa chave: um APK com outra chave não instala por
+cima. Até a 0.18.1 o app (`com.brunodevpro.laika`) era assinado com a chave de depuração da máquina que montava o APK,
+e essa chave se perdeu; por isso a 0.19.0 é um app novo, **Laika 2** (`com.brunodevpro.laika2`), instalado ao lado
+do antigo. Os modelos passam pelo Versões e backups (exportar no antigo, importar no novo); os chats ficam no antigo.
 - Na alpha 0.15.1: em **Treinar**, os botões **Laika** e **HP 50g** escolhem o notebook. Com HP 50g, a tela mostra as
   células do `hp50g/hp50g.ipynb` (dados, varreduras, professor, treino final, exportar) e atalhos com a GPU de cada
   etapa (dados e exportar sem GPU; varredura e treino final na L4). Roda do mesmo jeito que a Laika (GitHub Actions,
