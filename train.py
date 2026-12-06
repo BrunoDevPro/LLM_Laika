@@ -17,6 +17,7 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
 
+import acelerador
 from config import PRESETS
 from data_utils import SPECIAL_TOKENS, EOT_TOKEN, UNK_TOKEN
 from model import build_model
@@ -75,15 +76,16 @@ tokenizer_path = out_dir / "tokenizer.json"
 best_path = out_dir / "pretrain_best.pt"
 last_path = out_dir / "pretrain_last.pt"
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
+device = acelerador.escolher()  # cuda, tpu (TorchTPU, na v6e-1/v5e-1 do Colab) ou cpu
 use_cuda = device == "cuda"
-# bf16 na A100/L4/H100 (não precisa do GradScaler); fp16 na T4.
-bf16 = use_cuda and torch.cuda.is_bf16_supported()
+use_amp = device != "cpu"
+# bf16 na TPU e na A100/L4/H100 (não precisa do GradScaler); fp16 na T4.
+bf16 = acelerador.usa_bf16(device)
 amp_dtype = torch.bfloat16 if bf16 else torch.float16
 if use_cuda:
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-print("Dispositivo:", device, "(bf16)" if bf16 else "(fp16)" if use_cuda else "")
+print("Dispositivo:", acelerador.nome(device), "(bf16)" if bf16 else "(fp16)" if use_amp else "")
 
 book_files = []
 for folder in args.books:
@@ -264,6 +266,7 @@ if len(val_data) < block * 10 or len(train_data) < block * 100:
 # Parâmetros vs. tokens: regra prática ~20 tokens de treino por parâmetro.
 model = build_model(cfg).to(device)
 # torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
+# Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
 rodar_modelo = torch.compile(model) if args.compile and use_cuda else model
 n_params = model.num_params()
 tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block
@@ -289,7 +292,7 @@ def get_batch(source):
     y = torch.from_numpy(np.stack([source[i + 1:i + block + 1] for i in starts]).astype(np.int64))
     if use_cuda:
         return x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
-    return x, y
+    return x.to(device), y.to(device)
 
 
 @torch.no_grad()
@@ -298,7 +301,7 @@ def evaluate():
     losses = []
     for _ in range(cfg["eval_iters"]):
         x, y = get_batch(val_data)
-        with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_cuda):
+        with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
             logits = rodar_modelo(x)
         losses.append(F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1)).item())
     model.train()
@@ -325,7 +328,7 @@ def lr_at(step):
 # ---------- De onde começar ----------
 start_step, best_val, evals_without_gain, retomado = 0, float("inf"), 0, False
 if args.resume and last_path.exists():
-    last = torch.load(last_path, map_location=device, weights_only=False)
+    last = torch.load(last_path, map_location=acelerador.map_location(device), weights_only=False)
     if not mesma_arquitetura(last["config"]):
         raise SystemExit(f"O treino interrompido no Drive é do {descrever(last['config'])}. Para trocar de "
                          f"preset ({args.preset}), use MODO = \"do_zero\".")
@@ -355,7 +358,7 @@ if args.resume and last_path.exists():
               f"(melhor val loss até aqui {best_val:.4f}).")
     del last
 if not retomado and args.resume and best_path.exists():
-    ckpt = torch.load(best_path, map_location=device, weights_only=False)
+    ckpt = torch.load(best_path, map_location=acelerador.map_location(device), weights_only=False)
     if not mesma_arquitetura(ckpt["config"]):
         raise SystemExit(f"O pré-treino do Drive é do {descrever(ckpt['config'])}. Para trocar de preset "
                          f"({args.preset}), use MODO = \"do_zero\".")
@@ -380,11 +383,11 @@ if not retomado and args.resume and best_path.exists():
 def salvar_ultimo(step):
     """Estado completo (pesos, otimizador, passo, sorteios) para continuar se a sessão cair."""
     tmp = last_path.with_suffix(".tmp")
-    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
-                "config": cfg, "step": step, "best_val": best_val, "evals_without_gain": evals_without_gain,
-                "rng_torch": torch.get_rng_state(), "rng_numpy": np.random.get_state(),
-                "rng_python": random.getstate(), "rng_cuda": torch.cuda.get_rng_state() if use_cuda else None},
-               tmp)
+    acelerador.salvar({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                       "scaler": scaler.state_dict(), "config": cfg, "step": step, "best_val": best_val,
+                       "evals_without_gain": evals_without_gain, "rng_torch": torch.get_rng_state(),
+                       "rng_numpy": np.random.get_state(), "rng_python": random.getstate(),
+                       "rng_cuda": torch.cuda.get_rng_state() if use_cuda else None}, tmp, device)
     os.replace(tmp, last_path)
 
 
@@ -402,8 +405,8 @@ for step in range(start_step, cfg["max_steps"] + 1):
         marker = ""
         if val_loss < best_val:
             best_val, evals_without_gain, marker = val_loss, 0, "  <- melhor, salvo"
-            torch.save({"model": model.state_dict(), "config": cfg, "step": step,
-                        "val_loss": val_loss}, best_path)
+            acelerador.salvar({"model": model.state_dict(), "config": cfg, "step": step,
+                               "val_loss": val_loss}, best_path, device)
         elif step >= cfg.get("paciencia_desde", 0):
             evals_without_gain += 1
         print(f"step {step:>6} | val loss {val_loss:.4f} (ppl {math.exp(val_loss):.0f}) | "
@@ -418,7 +421,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
     optimizer.zero_grad(set_to_none=True)
     for _ in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum
         x, y = get_batch(train_data)
-        with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_cuda):
+        with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
             logits = rodar_modelo(x)
         loss = F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1)) / cfg["accum"]
         scaler.scale(loss).backward()

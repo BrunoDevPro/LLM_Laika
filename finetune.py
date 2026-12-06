@@ -30,6 +30,7 @@ pré-treino nunca é sobrescrito: dá para repetir só este script à vontade.
 """
 
 import argparse
+import copy
 import gc
 import json
 import math
@@ -45,6 +46,7 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
+import acelerador
 from chat import build_prompt, generate, with_citation
 from data_utils import (history_always, load_qa_examples, parse_qa_text, synthetic_examples, fit_context, split_conversation,
                         reading_examples, chat_turn, rag_chunks, wants_rag, knowledge_examples, normalize, wants_summary,
@@ -134,14 +136,15 @@ args = parser.parse_args()
 random.seed(args.seed)
 torch.manual_seed(args.seed)
 out_dir = Path(args.out)
-device = "cuda" if torch.cuda.is_available() else "cpu"
+device = acelerador.escolher()  # cuda, tpu (TorchTPU) ou cpu
+print("Dispositivo:", acelerador.nome(device))
 
 for falta in ("tokenizer.json", "pretrain_best.pt"):
     if not (out_dir / falta).exists():
         raise SystemExit(f"Falta {out_dir / falta}: rode o pré-treino (célula 3) antes. No Colab, um PROJETO novo "
                          "começa com a pasta vazia; para só dar um nome ao modelo, deixe PROJETO vazio e use NOME.")
 tokenizer = Tokenizer.from_file(str(out_dir / "tokenizer.json"))
-ckpt = torch.load(out_dir / "pretrain_best.pt", map_location=device)
+ckpt = torch.load(out_dir / "pretrain_best.pt", map_location=acelerador.map_location(device))
 cfg = ckpt["config"]
 block = cfg["block_size"]
 
@@ -611,17 +614,27 @@ def make_batches(items, shuffle=True):
 
 def make_batch(items):
     longest = max(len(inp) for inp, _ in items)
+    linhas = len(items)
+    if device == "tpu":
+        # Na TPU, cada formato de lote novo é compilado de novo (minutos perdidos a cada tamanho). Com o comprimento
+        # em múltiplos de 128 e o número de linhas em múltiplos de 4, sobram poucos formatos; as linhas a mais são
+        # só enchimento, sem perda (rótulos -100).
+        longest = min(-(-longest // 128) * 128, max(block, longest))
+        linhas = -(-linhas // 4) * 4
     xs, ys = [], []
     for inp, lab in items:
         pad = longest - len(inp)
         # Padding à direita: com máscara causal, as posições reais nunca enxergam o padding.
         xs.append(inp + [pad_id] * pad)
         ys.append(lab + [-100] * pad)
+    for _ in range(linhas - len(items)):
+        xs.append([pad_id] * longest)
+        ys.append([-100] * longest)
     return torch.tensor(xs, device=device), torch.tensor(ys, device=device)
 
 
-# bf16 na A100/L4 (metade da memória; o de 100M não caberia em float32 com o lote inteiro). Na T4, float32.
-amp = device == "cuda" and torch.cuda.is_bf16_supported()
+# bf16 na TPU e na A100/L4 (metade da memória; o de 100M não caberia em float32 com o lote inteiro). Na T4, float32.
+amp = acelerador.usa_bf16(device)
 
 
 def batch_loss(items):
@@ -661,18 +674,21 @@ def show_samples():
     if args.sem_amostras:
         return
     model.eval()
+    # Na TPU, a geração token a token muda o formato a cada passo (seria compilada de novo a cada token): as
+    # respostas de teste saem de uma cópia do modelo no processador.
+    m, dev = (copy.deepcopy(model).cpu().float(), "cpu") if device == "tpu" else (model, device)
     for question in SAMPLE_PROMPTS:
         prompt, source = build_prompt(question, tokenizer, block, rag, None, max_new_tokens=60)
-        answer = generate(model, tokenizer, prompt, device, max_new_tokens=60, avoid_copy=wants_summary(question))
+        answer = generate(m, tokenizer, prompt, dev, max_new_tokens=60, avoid_copy=wants_summary(question))
         print(f"   Você: {question}\n   LLM:  {with_citation(answer, source)}")
     # Memória de IA: a pergunta só faz sentido com a anterior.
     prompt, source = build_prompt("E da Itália?", tokenizer, block, rag, None, 60, SAMPLE_HISTORY)
-    answer = generate(model, tokenizer, prompt, device, max_new_tokens=60)
+    answer = generate(m, tokenizer, prompt, dev, max_new_tokens=60)
     print(f"   (depois de \"{SAMPLE_HISTORY[0][0]}\") Você: E da Itália?\n   LLM:  {with_citation(answer, source)}")
     if history_always(block):  # memória de verdade: o fato foi dito duas trocas antes
         hist = [("Meu nome é Ana e tenho um gato chamado Tom.", "Prazer, Ana! Vou lembrar do Tom.")] + SAMPLE_HISTORY
         prompt, _ = build_prompt("Qual é o nome do meu gato?", tokenizer, block, rag, None, 60, hist)
-        answer = generate(model, tokenizer, prompt, device, max_new_tokens=60)
+        answer = generate(m, tokenizer, prompt, dev, max_new_tokens=60)
         print(f"   (depois de \"{hist[0][0]}\" e da França) Você: Qual é o nome do meu gato?\n   LLM:  {answer}")
     model.train()
 
@@ -758,8 +774,8 @@ for epoch in range(1, args.epochs + 1):
     note = ""
     if combined < best_val:
         best_val, bad_epochs, note = combined, 0, "  <- melhor, salvo"
-        torch.save({"model": model.state_dict(), "config": cfg, "val_loss": combined,
-                    "finetuned": True}, best_path)
+        acelerador.salvar({"model": model.state_dict(), "config": cfg, "val_loss": combined,
+                           "finetuned": True}, best_path, device)
     else:
         bad_epochs += 1
     print(f"\népoca {epoch} | treino {running / len(lotes):.4f} | val livros {syn_v:.4f} | "

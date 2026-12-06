@@ -13,9 +13,9 @@ on:
         required: true
         default: "4,6"
       gpu:
-        description: "GPU do Colab"
+        description: "GPU ou TPU do Colab (V6E1/V5E1 = TPU v6e-1/v5e-1)"
         type: choice
-        options: [T4, L4, G4, A100, H100, nenhuma]
+        options: [T4, L4, G4, A100, H100, V6E1, V5E1, nenhuma]
         default: T4
       parametros:
         description: 'Parâmetros das células em JSON, ex.: {"3": {"MODO": "continuar"}}'
