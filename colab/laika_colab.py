@@ -44,6 +44,8 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONTENT = os.environ.get("LAIKA_CONTENT", "/content")
 MARCA_NAVEGADOR = "[só no navegador]"
 GPUS = ["T4", "L4", "G4", "A100", "H100"]
+# TPUs (o Colab CLI liga com --tpu v6e1 / v5e1; o PyTorch usa a TPU pelo TorchTPU, ver acelerador.py).
+TPUS = ["V6E1", "V5E1"]
 NOME_VERIFICACAO = "Laika no Colab"
 WORKFLOW_SINAL = "sinal.yml"
 # Os testes encurtam as esperas (colab/teste_laika_colab.py).
@@ -520,13 +522,19 @@ class Execucao:
 
     def ligar(self):
         self.anunciar(f"Ligando a máquina do Colab ({self.gpu or 'sem GPU'})…", "ligando")
-        args = ["new", "-s", self.args.sessao] + (["--gpu", self.gpu] if self.gpu else [])
+        if self.gpu in TPUS:
+            args = ["new", "-s", self.args.sessao, "--tpu", self.gpu.lower()]
+        else:
+            args = ["new", "-s", self.args.sessao] + (["--gpu", self.gpu] if self.gpu else [])
         codigo, saida = self.colab.rodar(args, self.mostrar, limite=15 * 60)
         if codigo != 0 or not any("READY" in l for l in saida):
             texto = " ".join(saida)
             if "rejected accelerator" in texto or "entitlement" in texto:
-                raise Falha(f"a sua conta não conseguiu a GPU {self.gpu} pelo Colab CLI. "
-                            "Tente outra GPU (ex.: T4) ou sem GPU.")
+                raise Falha(f"a sua conta não conseguiu a {'TPU' if self.gpu in TPUS else 'GPU'} {self.gpu} pelo "
+                            "Colab CLI. Tente outra (ex.: T4) ou sem GPU.")
+            if "Service Unavailable" in texto or " 503" in texto:
+                raise Falha(f"o Colab está sem {self.gpu} livre agora (respondeu \"Service Unavailable\"). "
+                            "Tente de novo mais tarde ou com outra GPU/TPU.")
             if "Allocation refused" in texto or "precondition" in texto:
                 raise Falha("o Colab recusou a máquina agora (limite de uso ou de sessões abertas). "
                             "Espere um pouco e tente de novo.")
@@ -757,7 +765,7 @@ def principal(argv=None):
     ap.add_argument("comando", choices=["celulas", "rodar", "desligar"])
     ap.add_argument("--caderno", default=os.path.join(RAIZ, "colab.ipynb"))
     ap.add_argument("--celulas", default="")
-    ap.add_argument("--gpu", default="T4", help="T4, L4, G4, A100, H100 ou nenhuma")
+    ap.add_argument("--gpu", default="T4", help="T4, L4, G4, A100, H100, V6E1, V5E1 (TPUs) ou nenhuma")
     ap.add_argument("--parametros", default="{}", help='JSON: {"3": {"MODO": "continuar"}}')
     ap.add_argument("--sessao", default="laika")
     ap.add_argument("--ramo", default=os.environ.get("GITHUB_REF_NAME", "main"))
@@ -773,8 +781,8 @@ def principal(argv=None):
         return 0
 
     try:
-        if args.gpu.upper() not in GPUS and args.gpu.lower() not in ("", "nenhuma", "cpu", "none"):
-            raise Falha(f"GPU desconhecida: {args.gpu} (use {', '.join(GPUS)} ou nenhuma)")
+        if args.gpu.upper() not in GPUS + TPUS and args.gpu.lower() not in ("", "nenhuma", "cpu", "none"):
+            raise Falha(f"GPU desconhecida: {args.gpu} (use {', '.join(GPUS + TPUS)} ou nenhuma)")
         try:
             parametros = json.loads(args.parametros or "{}")
         except ValueError:

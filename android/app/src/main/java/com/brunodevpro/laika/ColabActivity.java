@@ -57,8 +57,10 @@ import java.util.concurrent.Executors;
  * O zip da célula 6 aparece em "Modelos prontos" e vira uma versão nova com um toque.
  */
 public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
-    private static final String[] GPUS = {"T4", "L4", "G4", "A100", "H100", "nenhuma"};
+    // V6E1/V5E1: TPUs (o workflow liga com --tpu; o train.py e o finetune.py usam a TPU pelo TorchTPU).
+    private static final String[] GPUS = {"T4", "L4", "G4", "A100", "H100", "V6E1", "V5E1", "nenhuma"};
     private static final String[] NOMES_GPU = {"T4", "L4", "G4", "A100", "H100",
+            "TPU v6e-1 (~5 unidades/h; treino e fine-tuning)", "TPU v5e-1 (treino e fine-tuning)",
             "Sem GPU (só para baixar dados e exportar)"};
     private static final String URL_TOKEN = "https://github.com/settings/personal-access-tokens/new";
 
@@ -562,7 +564,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
         botao(a6, "Modelo de 30M", false, v -> modeloTrinta(false));
         // Linha própria: com três botões, o terceiro não cabia e era espremido numa coluna fina (0.18.0).
         botao(a7, "Continuar o 30M", false, v -> modeloTrinta(true));
-        TextView g = texto("GPU: " + nomeGpu(gpu) + "  ▾", 15, R.color.topo_texto, true);
+        TextView g = texto(rotuloGpu(gpu) + "  ▾", 15, R.color.topo_texto, true);
         g.setPadding(0, dp(12), 0, dp(4));
         g.setOnClickListener(v -> escolherGpu());
         atalhos.addView(g);
@@ -715,7 +717,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
                 R.color.aviso, false);
         dica.setPadding(0, dp(6), 0, 0);
         atalhos.addView(dica);
-        TextView g = texto("GPU: " + nomeGpu(gpu) + "  ▾", 15, R.color.topo_texto, true);
+        TextView g = texto(rotuloGpu(gpu) + "  ▾", 15, R.color.topo_texto, true);
         g.setPadding(0, dp(12), 0, dp(4));
         g.setOnClickListener(v -> escolherGpu());
         atalhos.addView(g);
@@ -729,14 +731,21 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
     }
 
     private static String nomeGpu(String g) {
+        if ("V6E1".equals(g)) return "TPU v6e-1";
+        if ("V5E1".equals(g)) return "TPU v5e-1";
         for (int i = 0; i < GPUS.length; i++) if (GPUS[i].equals(g)) return NOMES_GPU[i];
         return g;
+    }
+
+    /** "GPU: A100" ou "TPU v6e-1". */
+    private static String rotuloGpu(String g) {
+        return (g != null && g.startsWith("V") ? "" : "GPU: ") + nomeGpu(g);
     }
 
     private void escolherGpu() {
         int atual = 0;
         for (int i = 0; i < GPUS.length; i++) if (GPUS[i].equals(gpu)) atual = i;
-        new AlertDialog.Builder(this).setTitle("GPU do Colab")
+        new AlertDialog.Builder(this).setTitle("GPU ou TPU do Colab")
                 .setSingleChoiceItems(NOMES_GPU, atual, (d, i) -> {
                     gpu = GPUS[i];
                     d.dismiss();
@@ -886,7 +895,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
         }
         String celulasPedidas = lista.toString(), json = Json.escrever(params);
         new AlertDialog.Builder(this).setTitle(hp50g() ? "Rodar no Colab (HP 50g)?" : "Rodar no Colab?")
-                .setMessage(String.join("\n", nomes) + "\n\nGPU: " + nomeGpu(gpu)
+                .setMessage(String.join("\n", nomes) + "\n\n" + rotuloGpu(gpu)
                         + (mudados.isEmpty() ? "" : "\nParâmetros: " + String.join(", ", mudados))
                         + "\n\nO Colab gasta unidades de computação enquanto a máquina estiver ligada (ela desliga "
                         + "sozinha no fim, ou em até 6 horas). Pode fechar o app: ele avisa quando terminar.")

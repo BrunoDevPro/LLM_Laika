@@ -118,8 +118,12 @@ def pedir(codigo):
     return s
 
 if cmd == "new":
-    registrar(f"new {opt('--gpu')}")
+    registrar(f"new {opt('--gpu')}" + (f" tpu={opt('--tpu')}" if opt("--tpu") else ""))
     print(f"[colab] Creating session '{sessao}'...", flush=True)
+    if os.environ.get("FAKE_503"):
+        print("ColabRequestError: Failed to issue request POST https://colab.research.google.com/tun/m/assign"
+              "?variant=GPU&accelerator=A100: Service Unavailable", file=sys.stderr)
+        sys.exit(1)
     if opt("--gpu") and os.environ.get("FAKE_SEM_GPU"):
         print(f"[colab] Backend rejected accelerator '{opt('--gpu')}'. You may not have quota or entitlement "
               "for this accelerator on your account.", file=sys.stderr)
@@ -523,6 +527,17 @@ class TesteDePontaAPonta(unittest.TestCase):
         self.assertIn("não conseguiu a GPU A100", c["output"]["title"])
         self.assertEqual([x["situacao"] for x in dados_da_verificacao(c)["celulas"]], ["parada", "parada"])
         self.assertNotIn("drivemount", self.eventos())
+
+    def test_tpu(self):
+        codigo, saida = self.rodar("2", gpu="V6E1")
+        self.assertEqual(codigo, 0, saida)
+        self.assertIn("new None tpu=v6e1", self.eventos())
+        self.assertEqual(self.check()["conclusion"], "success")
+
+    def test_sem_maquina_livre(self):
+        codigo, saida = self.rodar("2", gpu="A100", FAKE_503="1")
+        self.assertEqual(codigo, 1)
+        self.assertIn("sem A100 livre agora", self.check()["output"]["title"])
 
     def test_pedido_invalido_nao_liga_o_colab(self):
         codigo, saida = self.rodar("5")
