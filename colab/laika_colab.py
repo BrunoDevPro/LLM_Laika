@@ -557,9 +557,12 @@ class Execucao:
             if "rejected accelerator" in texto or "entitlement" in texto:
                 raise Falha(f"a sua conta não conseguiu a {'TPU' if self.gpu in TPUS else 'GPU'} {self.gpu} pelo "
                             "Colab CLI. Tente outra (ex.: T4) ou sem GPU.")
-            if "Service Unavailable" in texto or " 503" in texto:
-                raise Falha(f"o Colab está sem {self.gpu} livre agora (respondeu \"Service Unavailable\"). "
-                            "Tente de novo mais tarde ou com outra GPU/TPU.")
+            if re.search(r"Service Unavailable|Bad Gateway|Gateway Timeout|HTTP 50[234]|\b50[234]\b", texto):
+                # O CLI 0.8.1 explica o 502: sem máquina livre ou, numa conta que nunca usou esse acelerador, os termos
+                # do Colab ainda não aceitos no navegador.
+                raise Falha(f"o Colab está sem {self.gpu} livre agora (erro {re.search(r'50[234]', texto).group() if re.search(r'50[234]', texto) else 'do servidor'}). "
+                            "Tente de novo mais tarde ou com outra GPU/TPU. Se for a primeira vez com esse acelerador, "
+                            "abra o Colab no navegador e conecte nele uma vez.")
             if "Allocation refused" in texto or "precondition" in texto:
                 raise Falha("o Colab recusou a máquina agora (limite de uso ou de sessões abertas). "
                             "Espere um pouco e tente de novo.")
