@@ -128,6 +128,9 @@ parser.add_argument("--val-fraction", type=float, default=0.1)
 parser.add_argument("--patience", type=int, default=2)
 parser.add_argument("--dropout", type=float, default=0.1)
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--meta", action="append", default=[], metavar="CHAVE=VALOR",
+                    help="dado guardado junto com o modelo no finetuned.pt (ex.: nome_no_prompt=false, o formato do "
+                         "modelo do WhatsApp); true/false viram booleano")
 parser.add_argument("--sem-amostras", action="store_true",
                     help="não mostra as respostas de teste (célula 8: o registro do Colab pelo app é público, e um "
                          "modelo treinado com conversas do WhatsApp pode repetir trechos delas)")
@@ -774,8 +777,10 @@ for epoch in range(1, args.epochs + 1):
     note = ""
     if combined < best_val:
         best_val, bad_epochs, note = combined, 0, "  <- melhor, salvo"
+        meta = {k: {"true": True, "false": False}.get(v.lower(), v)
+                for k, v in (m.split("=", 1) for m in args.meta)}
         acelerador.salvar({"model": model.state_dict(), "config": cfg, "val_loss": combined,
-                           "finetuned": True}, best_path, device)
+                           "finetuned": True, **meta}, best_path, device)
     else:
         bad_epochs += 1
     print(f"\népoca {epoch} | treino {running / len(lotes):.4f} | val livros {syn_v:.4f} | "

@@ -653,6 +653,10 @@ class Execucao:
                                        lambda: self.github.atualizar(self.estado))
         ok = any(f"@@LAIKA_OK {celula.numero} {nonce}@@" in l for l in saida) or self.conferir(celula, nonce)
         info["situacao"], info["fim"] = ("ok" if ok else "erro"), int(time.time())
+        if not ok and self.restante() < 60:
+            raise Falha(f"acabou o tempo desta execução no meio da célula {celula.numero} ({celula.nome}): o GitHub "
+                        "Actions para em ~6 horas. O que já estava salvo no Drive fica (no treino, o melhor modelo até a "
+                        "última época terminada).")
         if not ok:
             if self.maquina_sumiu:
                 raise Falha(f"a máquina do Colab foi desligada no meio da célula {celula.numero} ({celula.nome}). "

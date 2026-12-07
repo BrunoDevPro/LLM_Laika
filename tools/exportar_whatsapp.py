@@ -45,10 +45,14 @@ def main():
         raise SystemExit(f"Falta {ft}: treine antes (TREINAR = True na célula 8).")
     dados = torch.load(ft, map_location="cpu", weights_only=False)
     conversas = json.loads(Path(args.conversas).read_text(encoding="utf-8")) if Path(args.conversas).exists() else []
-    # Como o prompt terminava no treino deste modelo (a célula 8 guarda depois de treinar): "Próxima mensagem:"
-    # sozinho (teclado unificado, desde 07/12) ou com o nome de quem escreve (os modelos de antes, sem o arquivo).
-    formato = ck / "whatsapp_formato.json"
-    nome_no_prompt = json.loads(formato.read_text())["nome_no_prompt"] if formato.exists() else True
+    # Como o prompt terminava no treino deste modelo: "Próxima mensagem:" sozinho (teclado unificado, desde 07/12) ou
+    # com o nome de quem escreve. Vem dentro do finetuned.pt (finetune.py --meta, célula 8), então vale mesmo se o
+    # treino parou no meio. Os treinados antes disso não têm a chave: o teclado unificado entrou às 01:50 (UTC) de
+    # 07/12/2026, então um finetuned.pt gravado depois disso já é do formato novo.
+    if "nome_no_prompt" in dados:
+        nome_no_prompt = bool(dados["nome_no_prompt"])
+    else:
+        nome_no_prompt = ft.stat().st_mtime < 1796608200  # 2026-12-07 01:50 UTC
     info = {"formato": 1, "nome": args.nome, "data": time.strftime("%d/%m/%Y"), "eu": args.eu.strip(),
             "nome_no_prompt": nome_no_prompt, "conversas": conversas, "contexto": dados["config"]["block_size"],
             "val_loss": dados.get("val_loss")}
