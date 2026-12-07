@@ -2,7 +2,7 @@
 
 Ideia: um modelo pequeno (o de 50M) treinado com conversas exportadas do WhatsApp, com autorização de quem participa,
 que sugere a continuação da mensagem que o usuário está digitando, a partir do contato ou grupo e das mensagens
-anteriores. Combinado em 03/12/2026. Feito até agora: **passos 1 e 2** (conversor, avaliação offline e a célula 8 do Colab). O passo 3 (app) ainda não.
+anteriores. Combinado em 03/12/2026. Feito até agora: **passos 1, 2 e 3** (conversor, avaliação offline, a célula 8 do Colab e a aba WhatsApp do app).
 
 ## Passo 1 — conversor e avaliação offline (feito)
 
@@ -67,9 +67,35 @@ célula grava `checkpoints/NAO_PUBLICAR` na pasta do projeto: a célula 6 se rec
 viraria um artefato público no GitHub). Conferido em CPU com um `tiny` e uma conversa inventada (04/12).
 Primeira conversa real: 26.705 mensagens de 8 pessoas → 23.993 exemplos de treino e 2.668 de teste.
 
-## Passo 3 — app (a fazer, só se o passo 2 der números bons)
+## Passo 3 — app: aba WhatsApp (feito em 07/12, app 0.20.0-alpha, Laika 2)
 
-Serviço de acessibilidade que lê a conversa aberta no WhatsApp (contato, mensagens pelo lado do balão, o que está sendo
-digitado), janela de sugestão por cima e cache de atenção guardado entre as sugestões (sem ele, ler 300 a 450 tokens de
-contexto levaria dezenas de segundos no celular). Sem teclado próprio, sem captura de tela, nunca envia sozinho. No
-Android 13+, um app instalado fora da loja precisa de "Permitir configurações restritas" para ligar a acessibilidade.
+Primeiro resultado (06/12, 50M Breeze, 2 épocas na T4): val conversa 3,26 → 3,18; próxima palavra certa de primeira em
+~14% com 1 ou 3 palavras digitadas (2% sem nenhuma), 3 palavras seguidas < 1%.
+
+Escolhas do usuário (07/12): uma **aba própria** com a conversa **digitada no app** (não a acessibilidade por cima do
+WhatsApp, que fica para depois), os **nomes como forem digitados** (sem associar nome real ↔ nome do treino) e o modelo
+indo para o celular **pelo app, como os outros** (artefato do GitHub Actions; o repositório é público, então o artefato
+pode ser baixado por quem tiver conta no GitHub durante os 14 dias dele: decisão do usuário).
+
+- Célula 8: `TREINAR` (desmarcado = só exporta o modelo que já está no projeto) e, no fim, `tools/exportar_whatsapp.py`
+  grava `/content/laika_pacote.zip` (o orquestrador baixa o zip quando a célula 6 **ou a 8** rodam) e uma cópia em
+  `Drive/LLM_Laika/laika_whatsapp_<projeto>.zip`. O zip: `laika_whatsapp.json` **primeiro** (nome, data, `eu`, conversas
+  com o nome, se é grupo e as pessoas, de `data/whatsapp/conversas.json`, que o conversor agora grava; janela; val loss),
+  `modelo.bin` (formato do app) e `tokenizer.txt`. A célula 6 continua recusando o projeto (`NAO_PUBLICAR`) e o
+  `publicar.yml` recusa um zip com `laika_whatsapp.json`.
+- App: `Pacote.tipo` reconhece o zip pela primeira entrada (`Pacote.WHATSAPP`); o `Motor.importarFontes` instala em
+  `files/whatsapp/modelo` (`Whatsapp.instalar`: confere e só então troca o anterior), fora das versões e dos backups (não
+  aparece no seletor nem em Publicar). Menu ⋮ → **WhatsApp** (`WhatsappActivity`): a conversa (nome e grupo editáveis,
+  começando pela primeira do treino), quem está escrevendo (você = `eu` do zip, as pessoas do treino ou outro nome), as
+  bolhas (as suas à direita; segurar copia ou apaga), três palavras sugeridas (tocar acrescenta) e a mensagem inteira
+  (tocar põe no campo). Fica em `files/whatsapp/conversa.json`. Também importa o zip por arquivo.
+- Núcleo: `core/Whatsapp` monta o prompt igual ao `data_utils.whatsapp_prompt` (até 15 mensagens que caibam na janela
+  com 26 tokens livres), e sugere como o `avaliar_whatsapp.completar` (guloso; o primeiro token não pode ser o fim nem o
+  espaço solto; sem repetir trechos de 6 tokens; para em "\n[", o começo da mensagem de outra pessoa). Palavras: os 3
+  tokens mais prováveis (palavra nova, ou no meio de uma palavra: completar ou a próxima), cada um completado até o fim
+  da palavra. O cache de atenção fica guardado entre as letras digitadas (só o que mudou passa pelo modelo).
+  `WhatsappTest` compara com uma referência em PyTorch (mesmo algoritmo, sem cache; casos rodados nas duas ordens);
+  `WhatsappActivityTest` (Robolectric) abre a tela com um zip, espera as sugestões, toca, envia e confere o salvo.
+
+Para depois: a acessibilidade (ler a conversa aberta no WhatsApp e sugerir por cima), acerto entre as 3 sugestões na
+avaliação (como o teclado), mais épocas.

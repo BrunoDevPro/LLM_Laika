@@ -60,6 +60,8 @@ public final class Pacote {
     }
 
     public static final String BACKUP = "backup", CHECKPOINT = "checkpoint", PACOTE = "pacote";
+    /** O modelo do WhatsApp (célula 8 do Colab, tools/exportar_whatsapp.py): vai para a aba WhatsApp. */
+    public static final String WHATSAPP = "whatsapp";
 
     /**
      * O que é um arquivo, olhando só a primeira entrada (sem consumir o fluxo): backup exportado
@@ -70,6 +72,7 @@ public final class Pacote {
         String primeira = primeiraEntrada(in);
         if (primeira == null) return null;
         if (primeira.equals(Armazem.MARCA_BACKUP)) return BACKUP;
+        if (primeira.equals(Whatsapp.MARCA)) return WHATSAPP;
         if (primeira.equals("data.pkl") || primeira.endsWith("/data.pkl")) return CHECKPOINT;
         return PACOTE;
     }

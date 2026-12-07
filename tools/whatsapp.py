@@ -242,6 +242,7 @@ def main():
         for velho in (saida / sub).glob("whatsapp_*.jsonl"):
             velho.unlink()
     relatorio, total, n_conversa = [], {"treino": 0, "teste": 0, "pulados": 0}, 0
+    conversas = []  # para o app (tools/exportar_whatsapp.py): nome da conversa, se é grupo e as pessoas
     print(f"Janela de {janela} tokens{' (contados com o tokenizer)' if args.checkpoints else ' (tokens estimados)'}")
     for nome_arquivo, texto in ler_arquivos(args.entrada):
         mensagens = analisar(texto)
@@ -268,6 +269,8 @@ def main():
         total["treino"] += n["treino"]
         total["teste"] += n["teste"]
         total["pulados"] += pulados
+        conversas.append({"chat": chat, "grupo": grupo,
+                          "pessoas": [p for p, _ in sorted(pessoas.items(), key=lambda x: -x[1])]})
         tipo = "grupo" if grupo else "conversa individual"
         print(f"  conversa {n_conversa} ({tipo}): {len(mensagens):,} mensagens de {len(pessoas)} pessoas -> "
               f"{n['treino']:,} exemplos de treino, {n['teste']:,} de teste, {pulados} longos demais")
@@ -275,6 +278,7 @@ def main():
                          f"treino {n['treino']}, teste {n['teste']}, longos demais {pulados}; mensagens por pessoa: "
                          + ", ".join(f"{p} {c}" for p, c in sorted(pessoas.items(), key=lambda x: -x[1])))
     (saida / "relatorio.txt").write_text("\n".join(relatorio) + "\n", encoding="utf-8")
+    (saida / "conversas.json").write_text(json.dumps(conversas, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"Total: {total['treino']:,} exemplos de treino e {total['teste']:,} de teste ({total['pulados']} longos demais "
           f"para a janela). Nomes e detalhes em {saida / 'relatorio.txt'}.")
     if not total["treino"]:

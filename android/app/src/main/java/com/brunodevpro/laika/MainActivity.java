@@ -122,6 +122,11 @@ public class MainActivity extends ComponentActivity implements Motor.Ouvinte {
             }
 
             @Override
+            public void whatsapp() {
+                startActivity(new Intent(MainActivity.this, WhatsappActivity.class));
+            }
+
+            @Override
             public void limpar() {
                 limparConversa();
             }

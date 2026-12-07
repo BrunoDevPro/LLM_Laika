@@ -50,6 +50,11 @@
             android:parentActivityName=".MainActivity"
             android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity
+            android:name=".WhatsappActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+        <activity
             android:name=".TesteActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:exported="false"

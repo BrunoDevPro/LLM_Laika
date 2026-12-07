@@ -241,6 +241,11 @@ public final class Modelo {
             tamanho = 0;
         }
 
+        /** Esquece as posições depois de n (as chaves e valores delas são reescritos no próximo avancar). */
+        public void voltar(int n) {
+            tamanho = Math.max(0, Math.min(tamanho, n));
+        }
+
         void garantir(int posicoes) {
             if (posicoes <= capacidade) return;
             int nova = Math.min(block, Math.max(posicoes, Math.max(64, capacidade * 2)));
