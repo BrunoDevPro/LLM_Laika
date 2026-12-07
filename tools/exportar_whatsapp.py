@@ -45,8 +45,13 @@ def main():
         raise SystemExit(f"Falta {ft}: treine antes (TREINAR = True na célula 8).")
     dados = torch.load(ft, map_location="cpu", weights_only=False)
     conversas = json.loads(Path(args.conversas).read_text(encoding="utf-8")) if Path(args.conversas).exists() else []
+    # Como o prompt terminava no treino deste modelo (a célula 8 guarda depois de treinar): "Próxima mensagem:"
+    # sozinho (teclado unificado, desde 07/12) ou com o nome de quem escreve (os modelos de antes, sem o arquivo).
+    formato = ck / "whatsapp_formato.json"
+    nome_no_prompt = json.loads(formato.read_text())["nome_no_prompt"] if formato.exists() else True
     info = {"formato": 1, "nome": args.nome, "data": time.strftime("%d/%m/%Y"), "eu": args.eu.strip(),
-            "conversas": conversas, "contexto": dados["config"]["block_size"], "val_loss": dados.get("val_loss")}
+            "nome_no_prompt": nome_no_prompt, "conversas": conversas, "contexto": dados["config"]["block_size"],
+            "val_loss": dados.get("val_loss")}
     with tempfile.TemporaryDirectory() as tmp:
         modelo, tokenizer = Path(tmp) / "modelo.bin", Path(tmp) / "tokenizer.txt"
         export_weights(ft, modelo)

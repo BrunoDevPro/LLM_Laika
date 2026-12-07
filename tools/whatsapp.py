@@ -185,7 +185,8 @@ def analisar(texto):
     return mensagens
 
 
-def exemplos(mensagens, chat, grupo, contar, janela, max_contexto=15, horas=12.0, max_palavras=120, so=frozenset()):
+def exemplos(mensagens, chat, grupo, contar, janela, max_contexto=15, horas=12.0, max_palavras=120, so=frozenset(),
+             com_nome=False):
     """(índice da mensagem alvo, prompt, resposta) de cada mensagem que pode ser alvo, e quantas ficaram de fora por
     não caber na janela."""
     saida, pulados = [], 0
@@ -196,7 +197,8 @@ def exemplos(mensagens, chat, grupo, contar, janela, max_contexto=15, horas=12.0
         antes = [m for m in mensagens[max(0, i - max_contexto):i]
                  if (alvo["quando"] - m["quando"]).total_seconds() <= horas * 3600]
         while True:  # tira as mais antigas até o exemplo inteiro caber na janela
-            prompt = whatsapp_prompt(chat, grupo, [(m["nome"], m["texto"]) for m in antes], alvo["nome"])
+            prompt = whatsapp_prompt(chat, grupo, [(m["nome"], m["texto"]) for m in antes],
+                                     alvo["nome"] if com_nome else None)
             cabe = contar(chat_turn(prompt, alvo["texto"])) <= janela
             if cabe or not antes:
                 break
@@ -221,6 +223,9 @@ def main():
     ap.add_argument("--max-palavras", type=int, default=120, help="mensagens mais longas não viram alvo")
     ap.add_argument("--teste", type=float, default=0.1, help="fração final de cada conversa separada para teste")
     ap.add_argument("--so", default="", help="só estas pessoas viram alvo (nomes separados por vírgula)")
+    ap.add_argument("--com-nome", action="store_true",
+                    help="o prompt diz quem escreve a próxima (\"Próxima mensagem: Ana\"); sem isso, o modelo prevê a "
+                         "próxima mensagem da conversa, de quem for (teclado unificado, o padrão desde 07/12)")
     args = ap.parse_args()
 
     contar, janela = None, args.janela
@@ -257,14 +262,16 @@ def main():
             pessoas[m["nome"]] = pessoas.get(m["nome"], 0) + 1
         grupo = len(pessoas) > 2
         exs, pulados = exemplos(mensagens, chat, grupo, contar, janela, args.max_contexto, args.horas,
-                                args.max_palavras, so)
+                                args.max_palavras, so, args.com_nome)
         corte = int(len(mensagens) * (1 - args.teste))  # o fim da conversa fica para o teste
         n = {"treino": 0, "teste": 0}
         for parte in n:
             with open(saida / parte / f"whatsapp_{n_conversa:02d}.jsonl", "w", encoding="utf-8") as f:
                 for i, prompt, resposta in exs:
                     if (i < corte) == (parte == "treino"):
-                        f.write(json.dumps([[prompt, resposta]], ensure_ascii=False) + "\n")
+                        # No teste, também quem escreveu (a avaliação separa as suas mensagens com --eu).
+                        linha = [[prompt, resposta]] + ([{"falante": mensagens[i]["nome"]}] if parte == "teste" else [])
+                        f.write(json.dumps(linha, ensure_ascii=False) + "\n")
                         n[parte] += 1
         total["treino"] += n["treino"]
         total["teste"] += n["teste"]
@@ -279,6 +286,8 @@ def main():
                          + ", ".join(f"{p} {c}" for p, c in sorted(pessoas.items(), key=lambda x: -x[1])))
     (saida / "relatorio.txt").write_text("\n".join(relatorio) + "\n", encoding="utf-8")
     (saida / "conversas.json").write_text(json.dumps(conversas, ensure_ascii=False, indent=1), encoding="utf-8")
+    # O formato do prompt destes exemplos: a célula 8 copia para checkpoints/ depois do treino, e o app usa o mesmo.
+    (saida / "formato.json").write_text(json.dumps({"nome_no_prompt": args.com_nome}), encoding="utf-8")
     print(f"Total: {total['treino']:,} exemplos de treino e {total['teste']:,} de teste ({total['pulados']} longos demais "
           f"para a janela). Nomes e detalhes em {saida / 'relatorio.txt'}.")
     if not total["treino"]:

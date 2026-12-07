@@ -98,9 +98,12 @@ class TesteWhatsapp(unittest.TestCase):
         for i, prompt, resposta in exs:
             linhas = prompt.split("\n")
             self.assertTrue(linhas[0].startswith('WhatsApp, grupo "Família"'))
-            self.assertEqual(linhas[-1], WHATSAPP_PROXIMA + msgs[i]["nome"])
+            self.assertEqual(linhas[-1], WHATSAPP_PROXIMA.strip())  # sem o nome: teclado unificado
             # no máximo 3 mensagens de contexto (uma mensagem de várias linhas ocupa várias linhas do prompt)
             self.assertLessEqual(sum(l.startswith("[") for l in linhas), 3)
+        com_nome, _ = W.exemplos(msgs, "Família", True, lambda s: len(s) // 4, 512, max_contexto=3, com_nome=True)
+        for i, prompt, _ in com_nome:
+            self.assertEqual(prompt.split("\n")[-1], WHATSAPP_PROXIMA + msgs[i]["nome"])
         # "boa noite" (22:00) não vê as mensagens da manhã: são de mais de 12 h antes.
         ultimo = [p for i, p, r in exs if r == "boa noite"][0]
         self.assertEqual(len(ultimo.split("\n")), 2)

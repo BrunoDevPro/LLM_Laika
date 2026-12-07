@@ -39,6 +39,8 @@ class WhatsappTest {
                 Whatsapp.prompt("Família", true, ms, "Ana"));
         assertEquals("WhatsApp, conversa com Ana\nPróxima mensagem: Bruno",
                 Whatsapp.prompt("Ana", false, List.of(), "Bruno"));
+        assertEquals("WhatsApp, grupo \"Família\"\n[Ana] bom dia gente\n[Bruno] bom dia!\nPróxima mensagem:",
+                Whatsapp.prompt("Família", true, ms, null));
         assertEquals("<|user|> p <|assistant|> bom d", Whatsapp.entrada("p", " bom d "));
         assertEquals("<|user|> p <|assistant|>", Whatsapp.entrada("p", "  "));
     }

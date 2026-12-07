@@ -6,6 +6,7 @@ Para cada mensagem de teste (o fim de cada conversa, que o fine-tuning não viu)
 treino e, como no app, o começo da mensagem que a pessoa já "digitou" (--prefixos: 0, 1 e 3 palavras). A geração é
 gulosa (sempre o token mais provável) e para no fim da mensagem. Mede, com o resto da mensagem verdadeira:
   palavra   a próxima palavra sugerida é a que a pessoa escreveu
+  entre 3   a próxima palavra está entre as 3 palavras sugeridas (como os botões do app e de um teclado)
   3 palavras as próximas três batem (só nas mensagens que ainda têm três palavras)
   inteira   o resto inteiro da mensagem bate
 As palavras são comparadas sem maiúsculas, acentos e pontuação. --eu mede também só as mensagens dessa pessoa (o que
@@ -64,7 +65,55 @@ def completar(model, tok, prompt, prefixo, device, max_novos):
         if prox == fim:
             break
         ids.append(prox)
-    return tok.decode(ids[inicio:]).strip()
+        # A mensagem acabou e o modelo começou a de outra pessoa ("\n[Ana] ..."): para (o app faz o mesmo).
+        if "\n[" in tok.decode(ids[max(inicio, len(ids) - 3):]):
+            break
+    texto = tok.decode(ids[inicio:])
+    return texto.split("\n[")[0].strip()
+
+
+class Vocab:
+    """Por token: começa uma palavra nova (o texto começa com espaço) ou tem quebra de linha (como o core/Whatsapp)."""
+
+    def __init__(self, tok, n):
+        textos = [tok.decode([t]) for t in range(n)]
+        self.comeca = torch.tensor([bool(s) and s[0].isspace() for s in textos])
+        self.quebra = torch.tensor(["\n" in s for s in textos])
+        self.fim, self.espaco = tok.token_to_id(END_TOKEN), tok.token_to_id("Ġ")
+        self.proibidos = [i for i in (tok.token_to_id(t) for t in (USER_TOKEN, ASSISTANT_TOKEN, PAD_TOKEN, EOT_TOKEN,
+                                                                     "[UNK]")) if i is not None]
+
+
+@torch.no_grad()
+def tres_palavras(model, tok, voc, prompt, prefixo, device, max_tokens=6):
+    """As 3 palavras que o app mostra depois do que já foi digitado (palavras inteiras): os 3 tokens mais prováveis
+    que começam uma palavra, cada um completado (guloso) até o fim da palavra. Igual ao core/Whatsapp do app."""
+    ids = tok.encode(f"{USER_TOKEN} {prompt} {ASSISTANT_TOKEN}" + (f" {prefixo}" if prefixo else "")).ids
+    if len(ids) >= model.block_size:
+        return []
+    logits, past = model.forward_cached(torch.tensor([ids], device=device), None)
+    l = logits[0].float().cpu()
+    l[voc.proibidos + [voc.fim, voc.espaco]] = -float("inf")
+    l[~voc.comeca[:len(l)] | voc.quebra[:len(l)]] = -float("inf")
+    saida = []
+    for c in torch.topk(l, 3).indices.tolist():
+        if l[c] == -float("inf"):
+            continue
+        seq, p = [c], past
+        for _ in range(max_tokens - 1):
+            if len(ids) + len(seq) >= model.block_size:
+                break
+            lk, p = model.forward_cached(torch.tensor([[seq[-1]]], device=device), p)
+            lk = lk[0].float().cpu()
+            lk[voc.proibidos] = -float("inf")
+            prox = int(lk.argmax())
+            if prox == voc.fim or voc.comeca[prox] or voc.quebra[prox]:
+                break
+            seq.append(prox)
+        palavra = tok.decode(seq).strip()
+        if palavra and "\ufffd" not in palavra:
+            saida.append(palavra)
+    return saida
 
 
 def main():
@@ -84,8 +133,11 @@ def main():
     for f in sorted(Path(args.teste).glob("*.jsonl")):
         for linha in f.read_text(encoding="utf-8").splitlines():
             if linha.strip():
-                prompt, resposta = json.loads(linha)[0]
-                falante = prompt.rsplit("\n", 1)[-1].removeprefix(WHATSAPP_PROXIMA)
+                dados = json.loads(linha)
+                prompt, resposta = dados[0]
+                # Quem escreveu: no teste novo vem à parte (o prompt não tem mais o nome); nos antigos, no prompt.
+                falante = (dados[1].get("falante") if len(dados) > 1 else
+                           prompt.rsplit("\n", 1)[-1].removeprefix(WHATSAPP_PROXIMA))
                 exemplos.append((prompt, resposta, falante))
     if not exemplos:
         raise SystemExit(f"Nenhum exemplo de teste em {args.teste}: rode tools/whatsapp.py antes.")
@@ -100,6 +152,7 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, tok = load(args.checkpoints, args.base, device)
+    voc = Vocab(tok, tok.get_vocab_size())
     prefixos = [int(p) for p in args.prefixos.split(",") if p.strip()]
     resultado = {"modelo": "pretrain_best.pt" if args.base else "finetuned.pt", "data": time.strftime("%Y-%m-%d %H:%M"),
                  "prefixos": prefixos, "grupos": {}, "amostras": []}
@@ -108,7 +161,7 @@ def main():
         print(f"\n{nome_grupo}: {len(lista)} mensagens de teste ({resultado['modelo']})")
         resultado["grupos"][nome_grupo] = {}
         for k in prefixos:
-            conta = {"n": 0, "palavra": 0, "n3": 0, "tres": 0, "inteira": 0, "vazia": 0}
+            conta = {"n": 0, "palavra": 0, "entre3": 0, "n3": 0, "tres": 0, "inteira": 0, "vazia": 0}
             for prompt, resposta, falante in lista:
                 certas = palavras(resposta)
                 if len(certas) <= k:
@@ -120,6 +173,8 @@ def main():
                 conta["n"] += 1
                 conta["vazia"] += not previstas
                 conta["palavra"] += bool(previstas) and previstas[0] == resto[0]
+                botoes = [palavras(w)[:1] for w in tres_palavras(model, tok, voc, prompt, prefixo, device)]
+                conta["entre3"] += [resto[0]] in botoes
                 if len(resto) >= 3:
                     conta["n3"] += 1
                     conta["tres"] += previstas[:3] == resto[:3]
@@ -128,11 +183,12 @@ def main():
                     resultado["amostras"].append({"prompt": prompt, "digitado": prefixo, "certa": resposta,
                                                   "sugerida": sugerida})
             n = max(1, conta["n"])
-            linha = {"mensagens": conta["n"], "palavra": conta["palavra"] / n,
+            linha = {"mensagens": conta["n"], "palavra": conta["palavra"] / n, "entre_3": conta["entre3"] / n,
                      "tres_palavras": conta["tres"] / max(1, conta["n3"]), "inteira": conta["inteira"] / n,
                      "sem_sugestao": conta["vazia"] / n}
             resultado["grupos"][nome_grupo][f"{k} palavras digitadas"] = linha
-            print(f"  {k} palavra(s) digitada(s): próxima palavra {100 * linha['palavra']:.1f}% | próximas 3 "
+            print(f"  {k} palavra(s) digitada(s): próxima palavra {100 * linha['palavra']:.1f}% | entre as 3 "
+                  f"{100 * linha['entre_3']:.1f}% | próximas 3 "
                   f"{100 * linha['tres_palavras']:.1f}% | resto inteiro {100 * linha['inteira']:.1f}% "
                   f"({conta['n']} mensagens)", flush=True)
     pasta = Path(args.checkpoints) / "avaliacao"
