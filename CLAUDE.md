@@ -420,6 +420,13 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
     Também em 17/11: "Você foi treinada do zero?" recebia "Não. Eu aprendi português do zero..." (`identidade4.py`), o
     mesmo "Não" contraditório das respostas de sim ou não da avaliação; agora é "Sim.".
 
+48. **Só a T4 liga** (07/12): desde a noite de 06/12, A100, L4 e V6E1 recebem 503/502 do Colab (pelo CLI 0.7.6 e
+    0.8.1, a qualquer hora, de tarde até depois da meia-noite) e **nem pelo navegador conectam**; o navegador não pede
+    para aceitar termos. É o mesmo problema relatado por muitos no repositório do CLI desde novembro (issues #292,
+    #282, #273, #236: GPUs pagas com 503, T4 e CPU funcionando), sem explicação do Google: não é o código do projeto.
+    **Anotado para testar depois** (pedido do usuário): `colab --no-public-api` (o caminho antigo do CLI 0.8.x,
+    citado pelo mantenedor no #289); seria um argumento a mais no `laika_colab.py`/`colab.yml`.
+
 47. **Laika 2 e a chave no repositório** (06/12, app 0.19.0-alpha): os APKs até a 0.18.1 eram assinados com a chave de
     depuração do container que os montava; o container foi apagado, a chave junto, e o APK 0.18.2 não instalou por cima.
     O usuário não quis desinstalar. Agora o app é **"Laika 2"** (`applicationId com.brunodevpro.laika2`, ao lado do
