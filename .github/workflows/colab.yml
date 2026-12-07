@@ -54,7 +54,7 @@ jobs:
       - name: Instalar o Colab CLI
         run: |
           python3 -m venv "$RUNNER_TEMP/colab"
-          "$RUNNER_TEMP/colab/bin/pip" install -q "google-colab-cli>=0.7.5,<0.8"
+          "$RUNNER_TEMP/colab/bin/pip" install -q "google-colab-cli>=0.8.1,<0.9"
           echo "$RUNNER_TEMP/colab/bin" >> "$GITHUB_PATH"
 
       - name: Permissão do Google (segredo COLAB_ADC)
@@ -76,6 +76,11 @@ jobs:
           PARAMETROS: ${{ inputs.parametros }}
           CADERNO: ${{ inputs.caderno }}
           GITHUB_TOKEN: ${{ github.token }}
+          # Ligar uma TPU pode demorar mais que os 2 min que o CLI espera por resposta (em 07/12 o pedido da V6E1 deu
+          # tempo esgotado três vezes). 7 min por pedido e uma tentativa a mais: até ~14 min, dentro dos 15 que o
+          # laika_colab.py espera pela máquina.
+          COLAB_CLI_REQUEST_TIMEOUT: "420"
+          COLAB_CLI_ASSIGN_RETRIES: "1"
         run: >
           case "$CADERNO" in colab.ipynb|hp50g/hp50g.ipynb) ;; *) echo "notebook não permitido: $CADERNO"; exit 1;; esac &&
           python3 colab/laika_colab.py rodar --caderno "$CADERNO" --celulas "$CELULAS" --gpu "$GPU" --parametros "$PARAMETROS"
