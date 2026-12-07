@@ -101,8 +101,9 @@ pode ser baixado por quem tiver conta no GitHub durante os 14 dias dele: decisã
 **Teclado unificado (07/12, app 0.20.1):** a pedido do usuário, o modelo não recebe mais quem vai escrever: o prompt
 termina com "Próxima mensagem:" sozinho e o modelo prevê a próxima mensagem da conversa, de quem for, com base em tudo o
 que viu (as mensagens anteriores continuam com os nomes). `tools/whatsapp.py --com-nome` volta ao formato antigo. O
-conversor grava `formato.json`; a célula 8 o copia para `checkpoints/whatsapp_formato.json` depois de treinar, e o
-`exportar_whatsapp.py` põe `nome_no_prompt` no zip (sem o arquivo = modelo antigo, com nome). O app só manda o nome
+conversor grava `formato.json`; a célula 8 passa o formato ao `finetune.py --meta nome_no_prompt=...`, que o guarda
+dentro do `finetuned.pt` a cada época salva (vale mesmo se o treino parar no limite de tempo), e o
+`exportar_whatsapp.py` põe `nome_no_prompt` no zip (sem a chave: `finetuned.pt` gravado antes de 07/12 01:50 UTC = com nome). O app só manda o nome
 quando o zip diz `nome_no_prompt: true`. Os exemplos de teste levam quem escreveu à parte (`[[prompt, msg], {"falante":
 ...}]`), para o `--eu` continuar funcionando. A avaliação mede também **entre as 3** (a próxima palavra está entre as 3
 sugeridas, como os botões do app e de um teclado; `tres_palavras`, igual ao `core/Whatsapp`).
