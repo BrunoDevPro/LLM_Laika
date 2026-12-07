@@ -716,7 +716,9 @@ class Execucao:
             self.montar_drive()
             for celula, codigo in self.escolhidas:
                 self.rodar_celula(celula, codigo)
-            if os.path.basename(self.args.caderno) != "hp50g.ipynb" and any(c.numero == 6 for c, _ in self.escolhidas):
+            # A célula 6 (modelo do chat) e a 8 (modelo do WhatsApp) deixam o zip em /content/laika_pacote.zip.
+            if os.path.basename(self.args.caderno) != "hp50g.ipynb" and any(c.numero in (6, 8)
+                                                                               for c, _ in self.escolhidas):
                 self.baixar_pacote()
             conclusao = "success"
             self.estado.mensagem = "Pronto: todas as células rodaram." + (

@@ -22,6 +22,7 @@ import com.brunodevpro.laika.core.Laika;
 import com.brunodevpro.laika.core.Memoria;
 import com.brunodevpro.laika.core.Modelo;
 import com.brunodevpro.laika.core.Pacote;
+import com.brunodevpro.laika.core.Whatsapp;
 import com.brunodevpro.laika.core.Texto;
 import com.brunodevpro.laika.core.Tokenizador;
 import com.brunodevpro.laika.core.colab.GitHub;
@@ -1598,6 +1599,7 @@ final class Motor {
         int textos = 0;
         boolean temIndice = false;
         String nomePacote = null;
+        List<String> whatsapp = new ArrayList<>();
         try {
             int i = 0;
             for (Fonte f : fontes) {
@@ -1611,6 +1613,14 @@ final class Motor {
                         // Backup exportado: lido direto, sem cópia temporária.
                         Armazem.Versao b = armazem.importarBackup(in, f.tamanho(), progresso("Importando " + nome + "…"));
                         feitos.add("backup \"" + b.nome + "\"");
+                        continue;
+                    }
+                    if (Pacote.WHATSAPP.equals(tipo)) {
+                        // Modelo do WhatsApp (célula 8): vai para a aba WhatsApp, fora das versões do chat.
+                        tarefa("Instalando o modelo do WhatsApp…", -1);
+                        Map<String, Object> info = Whatsapp.instalar(in, WhatsappActivity.pastaModelo(ctx));
+                        WhatsappActivity.esquecerModelo();
+                        whatsapp.add(String.valueOf(info.get("nome")));
                         continue;
                     }
                     if (Pacote.PACOTE.equals(tipo)) {
@@ -1660,6 +1670,10 @@ final class Motor {
                 aviso("Atualização aplicada: " + String.join(", ", r.feitos) + ".");
             }
             StringBuilder msg = new StringBuilder();
+            if (!whatsapp.isEmpty()) {
+                msg.append("O modelo do WhatsApp \"").append(whatsapp.get(whatsapp.size() - 1)).append("\" foi instalado. ")
+                        .append("Para usar, abra o menu ⋮ da conversa → WhatsApp. O modelo do chat continua o mesmo.");
+            }
             if (backupNovo != null) {
                 msg.append("O modelo \"").append(backupNovo.nome).append("\" foi guardado nos backups com: ")
                         .append(String.join(", ", r.feitos)).append(".\n\nA versão em uso continua a mesma. Para usar o novo, ")

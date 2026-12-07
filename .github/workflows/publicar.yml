@@ -53,6 +53,9 @@ jobs:
           import json, os, zipfile
           z = zipfile.ZipFile("laika_pacote.zip")
           nomes = set(z.namelist())
+          if "laika_whatsapp.json" in nomes:
+              raise SystemExit("Este é o modelo do WhatsApp (treinado com as suas conversas): ele não pode virar um "
+                               "release público. Importe-o no app (aba WhatsApp).")
           info = json.loads(z.read("laika_info.json")) if "laika_info.json" in nomes else {}
           nome = os.environ.get("NOME", "").strip()
           if not nome and "laika_nome.txt" in nomes:
