@@ -798,16 +798,19 @@ WHATSAPP_MIDIA = "<mídia>"
 WHATSAPP_PROXIMA = "Próxima mensagem: "
 
 
-def whatsapp_prompt(chat, grupo, mensagens, falante):
+def whatsapp_prompt(chat, grupo, mensagens, falante=None):
     """Texto da mensagem do usuário no modo WhatsApp. mensagens: [(nome, texto), ...], da mais antiga para a mais
     nova. Ex.:
         WhatsApp, grupo "Família"
         [Ana] bom dia gente
         [Bruno] bom dia!
-        Próxima mensagem: Ana
+        Próxima mensagem:
+    Desde 07/12 o padrão é sem o nome de quem escreve a próxima (teclado unificado: o modelo prevê a próxima mensagem
+    da conversa, de quem for). Com falante, "Próxima mensagem: Ana" (o formato dos primeiros treinos).
     """
     cabecalho = f'WhatsApp, grupo "{chat}"' if grupo else f"WhatsApp, conversa com {chat}"
-    linhas = [cabecalho] + [f"[{nome}] {texto}" for nome, texto in mensagens] + [WHATSAPP_PROXIMA + falante]
+    ultima = WHATSAPP_PROXIMA + falante if falante else WHATSAPP_PROXIMA.strip()
+    linhas = [cabecalho] + [f"[{nome}] {texto}" for nome, texto in mensagens] + [ultima]
     return "\n".join(linhas)
 
 

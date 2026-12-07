@@ -58,11 +58,13 @@ public final class Whatsapp {
         public int anteriores;
     }
 
-    /** Igual ao data_utils.whatsapp_prompt. */
+    /** Igual ao data_utils.whatsapp_prompt. falante null = sem o nome de quem escreve a próxima. */
     public static String prompt(String chat, boolean grupo, List<Mensagem> mensagens, String falante) {
         StringBuilder sb = new StringBuilder(grupo ? "WhatsApp, grupo \"" + chat + "\"" : "WhatsApp, conversa com " + chat);
         for (Mensagem m : mensagens) sb.append('\n').append('[').append(m.nome).append("] ").append(m.texto);
-        return sb.append('\n').append(PROXIMA).append(falante).toString();
+        // Sem falante (o padrão desde 07/12): "Próxima mensagem:" sozinho, o teclado unificado.
+        return sb.append('\n').append(falante == null || falante.isEmpty() ? PROXIMA.strip() : PROXIMA + falante)
+                .toString();
     }
 
     /** O texto inteiro que vai ao modelo: o prompt no formato do chat e o que já foi digitado (como a avaliação). */
@@ -149,7 +151,9 @@ public final class Whatsapp {
             if (l[t] == Float.NEGATIVE_INFINITY) continue;
             // Palavra nova: só tokens que começam uma. No meio de uma palavra, os dois: completar a palavra ou, se ela
             // já está completa ("eu"), a próxima.
-            if ((palavraNova && !comecaPalavra[t]) || quebra[t] || t == fim) l[t] = Float.NEGATIVE_INFINITY;
+            if ((palavraNova && !comecaPalavra[t]) || quebra[t] || t == fim || t == espaco) {
+                l[t] = Float.NEGATIVE_INFINITY;  // o espaço sozinho não é uma palavra
+            }
         }
         // Depois de "bom " o texto vai ao modelo sem o espaço do fim (como no treino): a palavra nova vem com o dela.
         for (int c : maiores(l, 3)) {

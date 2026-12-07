@@ -281,6 +281,15 @@ public class WhatsappActivity extends ComponentActivity {
         });
     }
 
+    /** Se o modelo foi treinado com o nome de quem escreve no prompt (os de antes de 07/12, sem a chave no zip). */
+    private static boolean nomeNoPrompt() {
+        Map<String, Object> i;
+        synchronized (WhatsappActivity.class) {
+            i = info;
+        }
+        return i == null || !Boolean.FALSE.equals(i.get("nome_no_prompt"));
+    }
+
     private String eu() {
         Map<String, Object> i;
         synchronized (WhatsappActivity.class) {
@@ -321,7 +330,9 @@ public class WhatsappActivity extends ComponentActivity {
                 }
                 if (w == null || geracao.get() != minha) return;
                 try {
-                    Whatsapp.Sugestoes s = w.sugerir(c, g, copia, f, digitado, () -> geracao.get() != minha,
+                    // Modelos treinados desde 07/12 não recebem o nome de quem escreve (teclado unificado).
+                    Whatsapp.Sugestoes s = w.sugerir(c, g, copia, nomeNoPrompt() ? f : null, digitado,
+                            () -> geracao.get() != minha,
                             parcial -> ui.post(() -> {
                                 if (geracao.get() == minha) mostrarSugestoes(parcial, true);
                             }));
