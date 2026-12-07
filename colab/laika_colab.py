@@ -412,6 +412,20 @@ class Colab:
                 except OSError:
                     return
 
+    def sessoes(self):
+        """As máquinas ligadas no servidor do Colab (`colab sessions`, 0.8+): [(nome, endereço, acelerador)]. O nome é
+        "?" quando o CLI não sabe de quem é (ex.: uma máquina que o Google ligou depois de o pedido dar tempo
+        esgotado). None se não deu para consultar."""
+        codigo, saida = self.rodar(["sessions"], limite=120)
+        if codigo != 0:
+            return None
+        achadas = []
+        for l in saida:
+            m = re.match(r"^\s*\[(.*?)\]\s+(\S+)\s*\|\s*Hardware:\s*(\S+)", limpar(l))
+            if m:
+                achadas.append((m.group(1), m.group(2), m.group(3)))
+        return achadas
+
     def executar(self, codigo, limite_seg, ao_ler=None, ao_esperar=None):
         with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
             f.write(codigo)
@@ -493,6 +507,7 @@ class Execucao:
         self.gpu = None if args.gpu.lower() in ("", "nenhuma", "cpu", "none") else args.gpu.upper()
         self.estado = Estado(escolhidas, self.gpu, args.ramo)
         self.maquina_sumiu = False  # o arquivo de estado da célula sumiu: a máquina do Colab foi desligada
+        self.antes = None  # máquinas ligadas antes do pedido (colab sessions)
         self.github = GitHub()
         self.colab = Colab(args.sessao)
         self.prazo = time.monotonic() + args.prazo_min * 60
@@ -526,9 +541,19 @@ class Execucao:
             args = ["new", "-s", self.args.sessao, "--tpu", self.gpu.lower()]
         else:
             args = ["new", "-s", self.args.sessao] + (["--gpu", self.gpu] if self.gpu else [])
+        # As máquinas que já estavam ligadas antes do pedido: se ele der tempo esgotado e o Google ligar a máquina
+        # mesmo assim, ela é a que aparecer de novo (e é desligada, para não gastar unidades à toa).
+        self.antes = self.colab.sessoes()
+        inicio = time.monotonic()
         codigo, saida = self.colab.rodar(args, self.mostrar, limite=15 * 60)
         if codigo != 0 or not any("READY" in l for l in saida):
             texto = " ".join(saida)
+            # Tempo esgotado: o CLI desistiu (ReadTimeout) ou o limite de 15 min daqui o parou no meio do pedido.
+            if "timed out" in texto or "ReadTimeout" in texto or time.monotonic() - inicio >= 15 * 60 - 5:
+                self.ligada_sem_resposta = True
+                raise Falha(f"o Colab não respondeu ao pedido da {'TPU' if self.gpu in TPUS else 'máquina'} "
+                            f"{self.gpu or ''} em {(time.monotonic() - inicio) / 60:.0f} minutos (tempo esgotado). "
+                            "Tente de novo mais tarde ou com outra GPU/TPU.".replace("  ", " "))
             if "rejected accelerator" in texto or "entitlement" in texto:
                 raise Falha(f"a sua conta não conseguiu a {'TPU' if self.gpu in TPUS else 'GPU'} {self.gpu} pelo "
                             "Colab CLI. Tente outra (ex.: T4) ou sem GPU.")
@@ -700,7 +725,31 @@ class Execucao:
         if not any("@@LAIKA_GRAVADO@@" in l for l in saida):
             log("aviso: não deu para confirmar que o Google Drive terminou de gravar.")
 
+    def desligar_orfas(self, espera=240):
+        """Depois de um pedido sem resposta, o Google ainda pode ligar a máquina: procura por alguns minutos uma
+        máquina nova (que não estava na lista de antes) com o acelerador pedido e a desliga."""
+        if self.antes is None:
+            return
+        conhecidos = {e for _, e, _ in self.antes}
+        alvo = (self.gpu or "CPU").upper()
+        fim = time.monotonic() + espera
+        while True:
+            for nome, endereco, hw in self.colab.sessoes() or []:
+                if endereco not in conhecidos and (nome in ("?", self.args.sessao)) and hw.upper() == alvo:
+                    log(f"A máquina {alvo} pedida foi ligada depois do tempo esgotado: desligando, para não gastar "
+                        "unidades.")
+                    self.colab.rodar(["stop", "-s", endereco], self.mostrar, limite=180)
+                    conhecidos.add(endereco)
+            if time.monotonic() >= fim:
+                return
+            time.sleep(min(30, max(0, fim - time.monotonic())))
+
     def desligar(self):
+        if getattr(self, "ligada_sem_resposta", False):
+            try:
+                self.desligar_orfas(float(os.environ.get("LAIKA_ESPERA_ORFA", 240)))
+            except Exception as e:
+                log(f"aviso: não deu para conferir se o Colab ligou a máquina depois: {e!r}")
         self.colab.interromper()
         try:
             self.gravar_drive()

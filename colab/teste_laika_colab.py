@@ -101,6 +101,13 @@ def registrar(evento):
     with open(os.path.join(ESTADO, "eventos.txt"), "a") as f:
         f.write(evento + "\n")
 
+SERVIDOR = os.path.join(ESTADO, "servidor.json")  # máquinas ligadas no servidor (colab sessions)
+
+def servidor():
+    if not os.path.exists(SERVIDOR):  # uma máquina de outra pessoa/aba, que nunca pode ser desligada
+        return [{"nome": "?", "endereco": "gpu-t4-de-outro", "hw": "T4"}]
+    return json.load(open(SERVIDOR))
+
 def novo_kernel():
     sock = os.path.join(ESTADO, f"k_{sessao}_{time.time_ns()}.sock")
     p = subprocess.Popen([sys.executable, os.path.join(ESTADO, "kernel_falso.py"), sock], start_new_session=True,
@@ -120,6 +127,13 @@ def pedir(codigo):
 if cmd == "new":
     registrar(f"new {opt('--gpu')}" + (f" tpu={opt('--tpu')}" if opt("--tpu") else ""))
     print(f"[colab] Creating session '{sessao}'...", flush=True)
+    if os.environ.get("FAKE_TIMEOUT"):  # o pedido não responde, mas o Google liga a máquina depois
+        maquinas = servidor()
+        maquinas.append({"nome": "?", "endereco": "orfa-1", "hw": (opt("--tpu") or opt("--gpu") or "CPU").upper()})
+        json.dump(maquinas, open(SERVIDOR, "w"))
+        print("ReadTimeoutError: HTTPSConnectionPool(host='colab.research.google.com', port=443): Read timed out.",
+              file=sys.stderr)
+        sys.exit(1)
     if os.environ.get("FAKE_503"):
         print("ColabRequestError: Failed to issue request POST https://colab.research.google.com/tun/m/assign"
               "?variant=GPU&accelerator=A100: Service Unavailable", file=sys.stderr)
@@ -201,6 +215,13 @@ elif cmd == "download":
     else:
         print(f"[colab] Download failed: File or directory not found: {args[-2]}")
         sys.exit(1)
+elif cmd == "sessions":
+    for m in servidor():
+        print(f"[{m['nome']}] {m['endereco']} | Hardware: {m['hw']} | Shape: Standard | Variant: GPU")
+elif cmd == "stop" and any(m["endereco"] == sessao for m in servidor()):
+    registrar(f"stop {sessao}")
+    json.dump([m for m in servidor() if m["endereco"] != sessao], open(SERVIDOR, "w"))
+    print("[colab] Session terminated.")
 elif cmd == "stop":
     registrar("stop")
     if os.path.exists(arq):
@@ -540,6 +561,13 @@ class TesteDePontaAPonta(unittest.TestCase):
         self.assertEqual(codigo, 0, saida)
         self.assertIn("new None tpu=v6e1", self.eventos())
         self.assertIn("liga a TPU V6E1 em vez de A100", saida)
+
+    def test_tempo_esgotado_desliga_a_maquina_ligada_depois(self):
+        codigo, saida = self.rodar("2", gpu="V6E1", FAKE_TIMEOUT="1", LAIKA_ESPERA_ORFA="0")
+        self.assertEqual(codigo, 1)
+        self.assertIn("não respondeu ao pedido da TPU V6E1", self.check()["output"]["title"])
+        self.assertIn("stop orfa-1", self.eventos())  # a que o Google ligou depois
+        self.assertNotIn("stop gpu-t4-de-outro", self.eventos())  # a que já estava ligada fica
 
     def test_sem_maquina_livre(self):
         codigo, saida = self.rodar("2", gpu="A100", FAKE_503="1")
