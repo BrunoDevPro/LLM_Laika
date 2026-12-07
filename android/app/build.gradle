@@ -49,13 +49,6 @@ android {
         main.assets.srcDirs += ["$buildDir/dados_assets"]
     }
 
-    testOptions {
-        // Teste da aba WhatsApp no PC (Robolectric), sem emulador.
-        unitTests {
-            includeAndroidResources = true
-        }
-    }
-
     androidResources {
         // Pesos e índice sem compressão: o APK quase não muda de tamanho e a leitura é mais rápida.
         noCompress += ["bin", "db"]
@@ -68,9 +61,6 @@ dependencies {
     implementation "androidx.sqlite:sqlite-bundled:${rootProject.sqliteVersion}"
     implementation "androidx.activity:activity:1.9.3"
     implementation "androidx.core:core:1.13.1"
-
-    testImplementation "junit:junit:4.13.2"
-    testImplementation "org.robolectric:robolectric:4.14.1"
 }
 
 tasks.register("copiarDados", Sync) {

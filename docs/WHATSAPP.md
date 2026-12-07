@@ -94,8 +94,9 @@ pode ser baixado por quem tiver conta no GitHub durante os 14 dias dele: decisã
   espaço solto; sem repetir trechos de 6 tokens; para em "\n[", o começo da mensagem de outra pessoa). Palavras: os 3
   tokens mais prováveis (palavra nova, ou no meio de uma palavra: completar ou a próxima), cada um completado até o fim
   da palavra. O cache de atenção fica guardado entre as letras digitadas (só o que mudou passa pelo modelo).
-  `WhatsappTest` compara com uma referência em PyTorch (mesmo algoritmo, sem cache; casos rodados nas duas ordens);
-  `WhatsappActivityTest` (Robolectric) abre a tela com um zip, espera as sugestões, toca, envia e confere o salvo.
+  `WhatsappTest` compara com uma referência em PyTorch (mesmo algoritmo, sem cache; casos rodados nas duas ordens) e
+  confere a instalação do zip. A tela não foi testada aqui (sem emulador; o Maven Central bloqueou o download do
+  Robolectric por limite de IP).
 
 Para depois: a acessibilidade (ler a conversa aberta no WhatsApp e sugerir por cima), acerto entre as 3 sugestões na
 avaliação (como o teclado), mais épocas.
