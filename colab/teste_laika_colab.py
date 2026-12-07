@@ -134,6 +134,11 @@ if cmd == "new":
         print("ReadTimeoutError: HTTPSConnectionPool(host='colab.research.google.com', port=443): Read timed out.",
               file=sys.stderr)
         sys.exit(1)
+    if os.environ.get("FAKE_502"):
+        print("[colab] Backend returned HTTP 502 while allocating V6E1. If this is a newly entitled or first-time Colab "
+              "account, open https://colab.research.google.com/ once in a browser to accept the Colab Terms of Service.",
+              file=sys.stderr)
+        sys.exit(1)
     if os.environ.get("FAKE_503"):
         print("ColabRequestError: Failed to issue request POST https://colab.research.google.com/tun/m/assign"
               "?variant=GPU&accelerator=A100: Service Unavailable", file=sys.stderr)
@@ -573,6 +578,11 @@ class TesteDePontaAPonta(unittest.TestCase):
         codigo, saida = self.rodar("2", gpu="A100", FAKE_503="1")
         self.assertEqual(codigo, 1)
         self.assertIn("sem A100 livre agora", self.check()["output"]["title"])
+
+    def test_502_da_tpu(self):
+        codigo, saida = self.rodar("2", gpu="V6E1", FAKE_502="1")
+        self.assertEqual(codigo, 1)
+        self.assertIn("sem V6E1 livre agora (erro 502)", self.check()["output"]["title"])
 
     def test_pedido_invalido_nao_liga_o_colab(self):
         codigo, saida = self.rodar("5")
