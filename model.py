@@ -150,11 +150,14 @@ class TinyLLM(nn.Module):
             x = x + self.pos_emb(torch.arange(start, start + seq, device=idx.device))
         return self.drop(x), rope
 
-    def forward(self, idx):
+    def forward(self, idx, so_estado=False):
+        """Logits de todas as posições. so_estado=True devolve o estado antes da saída (depois do ln_f): o train.py
+        calcula a perda em pedaços com ele, sem guardar os logits do lote inteiro (B × T × vocabulário)."""
         x, rope = self._entrada(idx, 0)
         for block in self.blocks:
             x = block(x, rope)
-        return self.head(self.ln_f(x))
+        x = self.ln_f(x)
+        return x if so_estado else self.head(x)
 
     def forward_cached(self, idx, past=None):
         """Para gerar texto: past = cache devolvido na chamada anterior (None = começar do zero).
