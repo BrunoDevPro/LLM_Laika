@@ -65,6 +65,15 @@ PRESETS = {
         vocab_size=24000, batch_size=8, accum=16, learning_rate=3e-4, tokenizer_mb=1500,
         max_steps=16000, warmup_steps=600, eval_every=500, eval_iters=40, patience=8,
     ),
+    # ~500M (12/12/2026, Kaggle TPU v5e-8; kaggle/treino_tpu.ipynb): 1280 dim, 24 camadas, 20 cabeças de 64, RoPE, contexto
+    # 2048, vocabulário 24 mil. ~6,5 bilhões de tokens (~13 por parâmetro, escolha do usuário: cabe em 1 a 2 semanas de
+    # cota da TPU). Lote efetivo de 512 mil tokens por passo: 4 x 2048 x acumulação 64 num acelerador só; com 8 chips
+    # (torchrun), a acumulação vira 8 em cada um (os mesmos tokens por passo). 12.400 passos = ~6,5 bilhões.
+    "colab_500m": dict(
+        block_size=2048, embed_size=1280, heads=20, layers=24, dropout=0.0, rope=True,
+        vocab_size=24000, batch_size=4, accum=64, learning_rate=3e-4, tokenizer_mb=1500,
+        max_steps=12400, warmup_steps=600, eval_every=250, eval_iters=20, patience=8,
+    ),
     # Modelo maior (~14M): use se o train.py mostrar 30M+ tokens.
     "colab_big": dict(
         block_size=256, embed_size=384, heads=6, layers=6, dropout=0.15,
