@@ -697,7 +697,8 @@ def show_samples():
 
 
 # ---------- Treino ----------
-optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01,
+                              **({"fused": True} if device == "cuda" else {}))  # fundido: ~5% mais rápido
 
 
 def epoch_batches():

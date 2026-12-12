@@ -15,7 +15,11 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+import torch.utils.checkpoint
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
+
+import queue
+import threading
 
 import acelerador
 from config import PRESETS
@@ -46,6 +50,10 @@ parser.add_argument("--accum", type=int, default=None,
 parser.add_argument("--tokenizer-mb", type=float, default=None,
                     help="treina o tokenizer numa amostra de N MB, equilibrada entre as pastas (0 = todos os textos)")
 parser.add_argument("--compile", action="store_true", help="usa torch.compile (GPU; mais rápido depois de compilar)")
+parser.add_argument("--micro-lote", default=None,
+                    help="exemplos por passada na GPU, com a acumulação ajustada para os mesmos tokens por passo: um "
+                         "número, ou \"auto\" (o dobro do preset; se faltar memória, volta sozinho para a metade). "
+                         "Com ele, a perda é calculada em pedaços, o que libera a memória dos logits")
 parser.add_argument("--eval-iters", type=int, default=None, help="troca o nº de lotes da validação")
 parser.add_argument("--eval-every", type=int, default=None, help="troca de quantos em quantos passos validar")
 parser.add_argument("--tokens-dir", default="data/tokens",
@@ -259,6 +267,19 @@ def tokenizar_para_disco(files, pasta):
 
 
 block = cfg["block_size"]
+# Micro-lote: com a perda em pedaços, os logits do lote inteiro (ex.: 8 × 2048 × 24 mil em float32 = 1,5 GB) não
+# ficam na memória, e cabe um lote maior com menos acumulação (a GPU fica mais ocupada a cada passada). Os tokens por
+# passo (batch_size × accum) não mudam, então a conta do treino é a mesma; só a forma de dividir o trabalho muda.
+tokens_lote = cfg["batch_size"] * cfg["accum"]
+perda_pedacos = False
+if args.micro_lote and use_cuda:
+    alvo = cfg["batch_size"] * 2 if str(args.micro_lote).lower() == "auto" else int(args.micro_lote)
+    alvo = max(1, min(alvo, tokens_lote))
+    while tokens_lote % alvo:  # precisa dividir o lote efetivo
+        alvo -= 1
+    cfg["batch_size"], cfg["accum"], perda_pedacos = alvo, tokens_lote // alvo, True
+    print(f"Micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
+micro_auto = bool(args.micro_lote) and str(args.micro_lote).lower() == "auto"
 train_data, val_data = tokenizar_para_disco(book_files, Path(args.tokens_dir))
 if len(val_data) < block * 10 or len(train_data) < block * 100:
     raise SystemExit(f"Poucos dados ({len(train_data)} tokens). Adicione mais livros.")
@@ -286,13 +307,67 @@ def descrever(config):
             f"contexto {config['block_size']}, vocabulário {config['vocab_size']}")
 
 
-def get_batch(source):
-    starts = np.random.randint(0, len(source) - block - 1, size=cfg["batch_size"])
+def montar_lote(source, n, sorteio=np.random):
+    """n trechos sorteados (no processador; com GPU, em memória fixada para a cópia não travar)."""
+    starts = sorteio.integers(0, len(source) - block - 1, size=n) if hasattr(sorteio, "integers") else \
+        sorteio.randint(0, len(source) - block - 1, size=n)
     x = torch.from_numpy(np.stack([source[i:i + block] for i in starts]).astype(np.int64))
     y = torch.from_numpy(np.stack([source[i + 1:i + block + 1] for i in starts]).astype(np.int64))
-    if use_cuda:
-        return x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
-    return x.to(device), y.to(device)
+    return (x.pin_memory(), y.pin_memory()) if use_cuda else (x, y)
+
+
+def para_dispositivo(xy):
+    return tuple(t.to(device, non_blocking=use_cuda) for t in xy)
+
+
+def get_batch(source):
+    return para_dispositivo(montar_lote(source, cfg["batch_size"]))
+
+
+class Antecipador:
+    """Prepara os próximos lotes de treino numa thread, enquanto a GPU calcula o atual. Os sorteios vêm de um gerador
+    próprio, semeado pelo passo de início: retomar o treino dá sempre a mesma sequência de lotes."""
+
+    def __init__(self, source, n, semente):
+        self.fila, self.parar = queue.Queue(maxsize=4), threading.Event()
+        sorteio = np.random.default_rng(semente)
+
+        def trabalhar():
+            while not self.parar.is_set():
+                lote = montar_lote(source, n, sorteio)
+                while not self.parar.is_set():
+                    try:
+                        self.fila.put(lote, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+
+        self.thread = threading.Thread(target=trabalhar, daemon=True)
+        self.thread.start()
+
+    def proximo(self):
+        return para_dispositivo(self.fila.get())
+
+    def fechar(self):
+        self.parar.set()
+        self.thread.join(timeout=5)
+
+
+def perda(x, y):
+    """Entropia cruzada média. Com perda_pedacos, a saída (head) e a perda são calculadas em pedaços de tokens e
+    refeitas no backward (checkpoint): os logits do lote inteiro nunca ficam guardados."""
+    if not perda_pedacos:
+        logits = rodar_modelo(x)
+        return F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1))
+    h = rodar_modelo(x, so_estado=True)
+    h, alvos = h.reshape(-1, h.size(-1)), y.reshape(-1)
+    pedaco = 8192
+    total = h.new_zeros((), dtype=torch.float32)
+    for i in range(0, h.size(0), pedaco):
+        total = total + torch.utils.checkpoint.checkpoint(
+            lambda hh, yy: F.cross_entropy(model.head(hh).float(), yy, reduction="sum"),
+            h[i:i + pedaco], alvos[i:i + pedaco], use_reentrant=False)
+    return total / alvos.numel()
 
 
 @torch.no_grad()
@@ -302,8 +377,7 @@ def evaluate():
     for _ in range(cfg["eval_iters"]):
         x, y = get_batch(val_data)
         with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-            logits = rodar_modelo(x)
-        losses.append(F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1)).item())
+            losses.append(perda(x, y).item())
     model.train()
     return sum(losses) / len(losses)
 
@@ -314,6 +388,8 @@ no_decay = [p for p in model.parameters() if p.dim() < 2]
 optimizer = torch.optim.AdamW(
     [{"params": decay, "weight_decay": 0.1}, {"params": no_decay, "weight_decay": 0.0}],
     lr=cfg["learning_rate"], betas=(0.9, 0.95),
+    # Fundido: a atualização de todos os pesos num único kernel da GPU (~5% mais rápido; mesmos números).
+    **({"fused": True} if use_cuda else {}),
 )
 scaler = torch.amp.GradScaler("cuda", enabled=use_cuda and not bf16)
 
@@ -395,6 +471,7 @@ def salvar_ultimo(step):
 start = time.time()
 tokens_feitos, inicio_janela = 0, time.time()
 model.train()
+antecipador = Antecipador(train_data, cfg["batch_size"], [0, start_step])
 
 for step in range(start_step, cfg["max_steps"] + 1):
     for group in optimizer.param_groups:
@@ -419,12 +496,32 @@ for step in range(start_step, cfg["max_steps"] + 1):
         salvar_ultimo(step)
 
     optimizer.zero_grad(set_to_none=True)
-    for _ in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum
-        x, y = get_batch(train_data)
-        with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-            logits = rodar_modelo(x)
-        loss = F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1)) / cfg["accum"]
-        scaler.scale(loss).backward()
+    try:
+        for _ in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum
+            x, y = antecipador.proximo()
+            with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
+                loss = perda(x, y) / cfg["accum"]
+            scaler.scale(loss).backward()
+    except torch.cuda.OutOfMemoryError:
+        # "auto": o micro-lote maior não coube. Volta para a metade (mais acumulação, mesmos tokens) e refaz o passo.
+        if not micro_auto or cfg["batch_size"] <= 1 or step > start_step + 20:
+            raise
+        optimizer.zero_grad(set_to_none=True)
+        x = y = loss = None
+        torch.cuda.empty_cache()
+        cfg["batch_size"] //= 2
+        cfg["accum"] = tokens_lote // cfg["batch_size"]
+        print(f"Faltou memória: micro-lote {cfg['batch_size']} × acumulação {cfg['accum']}", flush=True)
+        antecipador.fechar()
+        antecipador = Antecipador(train_data, cfg["batch_size"], [0, step])
+        for group in optimizer.param_groups:
+            group["lr"] = lr_at(step)
+        optimizer.zero_grad(set_to_none=True)
+        for _ in range(cfg["accum"]):
+            x, y = antecipador.proximo()
+            with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
+                loss = perda(x, y) / cfg["accum"]
+            scaler.scale(loss).backward()
     scaler.unscale_(optimizer)
     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     scaler.step(optimizer)
@@ -437,6 +534,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
               f"{tokens_feitos / max(1e-9, agora - inicio_janela):,.0f} tokens/s", flush=True)
         tokens_feitos, inicio_janela = 0, agora
 
+antecipador.fechar()
 # Terminou (passos ou early stopping): o próximo "continuar" parte do melhor, com agendamento novo.
 if last_path.exists():
     last_path.unlink()
