@@ -8,13 +8,16 @@ import shutil
 import json
 import math
 import os
+import contextlib
 import random
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+import torch.distributed as dist
 import torch.utils.checkpoint
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
 
@@ -61,6 +64,14 @@ parser.add_argument("--tokens-dir", default="data/tokens",
 parser.add_argument("--tokens-backup", default=None,
                     help="pasta (ex.: no Drive) para guardar uma cópia dos tokens: numa máquina nova, copiar de "
                          "volta é mais rápido do que tokenizar bilhões de tokens de novo")
+parser.add_argument("--so-tokenizar", action="store_true",
+                    help="treina o tokenizer e tokeniza os textos (em --out e --tokens-dir) e para: prepara os dados "
+                         "numa máquina sem acelerador (ex.: kaggle/dados.ipynb) para treinar em outra")
+parser.add_argument("--tokens-prontos", default=None,
+                    help="pasta com tokenizer.json e tokens/ prontos (de --so-tokenizar): treina sem os textos")
+parser.add_argument("--horas", type=float, default=None,
+                    help="para depois de N horas, guardando o ponto de retomada (pretrain_last.pt): a próxima "
+                         "execução continua com --resume (ex.: o Kaggle para a TPU em 9 h)")
 parser.add_argument("--resume", action="store_true",
                     help="continua: retoma um treino interrompido (pretrain_last.pt) do ponto em que parou, "
                          "ou parte dos pesos do pretrain_best.pt com um agendamento novo")
@@ -84,8 +95,21 @@ tokenizer_path = out_dir / "tokenizer.json"
 best_path = out_dir / "pretrain_best.pt"
 last_path = out_dir / "pretrain_last.pt"
 
+# Vários aceleradores na mesma máquina (torchrun: os 8 chips da TPU v5e-8 do Kaggle, as 2 T4): um processo por
+# acelerador, cada um com uma parte do lote, e os gradientes somados entre eles (DistributedDataParallel). Os tokens
+# por passo são os mesmos de um acelerador só (a acumulação é dividida entre os processos).
+MUNDO, RANK, LOCAL = (int(os.environ.get(k, padrao)) for k, padrao in
+                      (("WORLD_SIZE", "1"), ("RANK", "0"), ("LOCAL_RANK", "0")))
+distribuido, principal = MUNDO > 1, int(os.environ.get("RANK", "0")) == 0
 device = acelerador.escolher()  # cuda, tpu (TorchTPU, na v6e-1/v5e-1 do Colab) ou cpu
 use_cuda = device == "cuda"
+if distribuido:
+    if use_cuda:
+        torch.cuda.set_device(LOCAL)  # "cuda" passa a ser a GPU deste processo
+    # Na TPU, cada processo já fica preso a um chip (TorchTPU); o backend "tpu_dist" soma os gradientes entre eles.
+    dist.init_process_group(backend={"cuda": "nccl", "tpu": "tpu_dist"}.get(device, "gloo"))
+    if not principal:
+        sys.stdout = open(os.devnull, "w")  # só o processo 0 escreve no registro (e grava os arquivos)
 use_amp = device != "cpu"
 # bf16 na TPU e na A100/L4/H100 (não precisa do GradScaler); fp16 na T4.
 bf16 = acelerador.usa_bf16(device)
@@ -93,10 +117,11 @@ amp_dtype = torch.bfloat16 if bf16 else torch.float16
 if use_cuda:
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-print("Dispositivo:", acelerador.nome(device), "(bf16)" if bf16 else "(fp16)" if use_amp else "")
+print("Dispositivo:", acelerador.nome(device), "(bf16)" if bf16 else "(fp16)" if use_amp else "",
+      f"× {MUNDO} processos" if distribuido else "")
 
 book_files = []
-for folder in args.books:
+for folder in ([] if args.tokens_prontos else args.books):
     if Path(folder).name in REPETIR and REPETIR[Path(folder).name] == 0:
         continue  # ex.: data/conversas num modelo que não é de conversa
     found = sorted(Path(folder).glob("*.txt"))
@@ -105,7 +130,7 @@ for folder in args.books:
     size = sum(f.stat().st_size for f in found) / 1e6
     print(f"{folder}: {len(found)} arquivos ({size:.1f} MB)")
     book_files.extend(found)
-if not book_files:
+if not book_files and not args.tokens_prontos:
     raise SystemExit(f"Nenhum .txt em {args.books}. Rode prepare_data.py ou coloque seus livros lá.")
 
 
@@ -140,9 +165,24 @@ def amostra_tokenizer(files, mb, pasta):
     return saida
 
 
-if args.resume and tokenizer_path.exists():
+if args.tokens_prontos:
+    # Tokens prontos (de --so-tokenizar, em outra máquina): o tokenizer vem junto e fica também em --out, para o
+    # fine-tuning e o export usarem o mesmo.
+    tok_pronto = Path(args.tokens_prontos) / "tokenizer.json"
+    if tokenizer_path.exists() and tokenizer_path.read_bytes() != tok_pronto.read_bytes():
+        raise SystemExit(f"{tokenizer_path} é de outro treino que os tokens de {args.tokens_prontos}: use outra pasta "
+                         "em --out (ou apague-a) para começar do zero.")
+    if principal and not tokenizer_path.exists():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(tok_pronto, tokenizer_path)
+    tokenizer = Tokenizer.from_file(str(tok_pronto))
+    print("Tokenizer e tokens prontos de", args.tokens_prontos)
+elif args.resume and tokenizer_path.exists():
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     print("Tokenizer carregado de", tokenizer_path)
+elif distribuido:
+    raise SystemExit("Com vários processos (torchrun), o tokenizer e os tokens precisam estar prontos: rode antes com "
+                     "--so-tokenizar (um processo só) e use --tokens-prontos.")
 else:
     tokenizer = Tokenizer(models.BPE(unk_token=UNK_TOKEN))
     tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
@@ -213,6 +253,18 @@ def grupos_para_tokenizar(files, max_chars=32 << 20, max_arquivos=16):
         yield grupo, textos, partes
 
 
+def tokens_prontos(pasta):
+    """Os tokens gravados por --so-tokenizar (o .json de um treino e os dois .bin), sem precisar dos textos."""
+    pasta = pasta / "tokens" if (pasta / "tokens").is_dir() else pasta
+    metas = [m for m in pasta.glob("*.json") if (pasta / (m.stem + "_treino.bin")).exists()]
+    if len(metas) != 1:
+        raise SystemExit(f"Esperava os tokens de um treino em {pasta} (um .json e os .bin); achei {len(metas)}.")
+    info, sig = json.loads(metas[0].read_text()), metas[0].stem
+    print(f"Tokens prontos em {pasta} ({sig}): {info['treino']:,} de treino, {info['val']:,} de validação.")
+    return (np.memmap(pasta / f"{sig}_treino.bin", dtype=info["dtype"], mode="r"),
+            np.memmap(pasta / f"{sig}_val.bin", dtype=info["dtype"], mode="r"))
+
+
 def tokenizar_para_disco(files, pasta):
     pasta.mkdir(parents=True, exist_ok=True)
     sig = assinatura(files)
@@ -224,6 +276,9 @@ def tokenizar_para_disco(files, pasta):
             shutil.copy(copia / f.name, f)
     if meta.exists() and treino.exists() and val.exists():
         print(f"Tokens já calculados em {pasta} ({sig}).")
+    elif distribuido:
+        raise SystemExit(f"Os tokens destes textos ainda não estão em {pasta}: com vários processos, tokenize antes "
+                         "com um processo só (--so-tokenizar).")
     else:
         for antigo in pasta.iterdir():  # caches de outros textos/tokenizers só ocupam espaço
             if not antigo.name.startswith(sig):
@@ -272,15 +327,30 @@ block = cfg["block_size"]
 # passo (batch_size × accum) não mudam, então a conta do treino é a mesma; só a forma de dividir o trabalho muda.
 tokens_lote = cfg["batch_size"] * cfg["accum"]
 perda_pedacos = False
-if args.micro_lote and use_cuda:
-    alvo = cfg["batch_size"] * 2 if str(args.micro_lote).lower() == "auto" else int(args.micro_lote)
+micro_auto = bool(args.micro_lote) and str(args.micro_lote).lower() == "auto" and use_cuda and not distribuido
+if args.micro_lote and device != "cpu" and not (str(args.micro_lote).lower() == "auto" and not micro_auto):
+    # "auto" (o dobro, voltando para a metade se faltar memória) só com uma GPU; na TPU e com vários processos, um
+    # número (ex.: --micro-lote 2 na v5e, que tem 16 GB por chip).
+    alvo = cfg["batch_size"] * 2 if micro_auto else int(args.micro_lote)
     alvo = max(1, min(alvo, tokens_lote))
     while tokens_lote % alvo:  # precisa dividir o lote efetivo
         alvo -= 1
     cfg["batch_size"], cfg["accum"], perda_pedacos = alvo, tokens_lote // alvo, True
     print(f"Micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
-micro_auto = bool(args.micro_lote) and str(args.micro_lote).lower() == "auto"
-train_data, val_data = tokenizar_para_disco(book_files, Path(args.tokens_dir))
+if distribuido:
+    # A acumulação do preset é para um acelerador só: dividida entre os processos, os tokens por passo não mudam.
+    if cfg["accum"] % MUNDO:
+        print(f"Aviso: acumulação {cfg['accum']} não divide por {MUNDO} processos; arredondada.")
+    cfg["accum"] = max(1, round(cfg["accum"] / MUNDO))
+cfg["mundo"] = MUNDO
+if args.tokens_prontos:
+    train_data, val_data = tokens_prontos(Path(args.tokens_prontos))
+else:
+    train_data, val_data = tokenizar_para_disco(book_files, Path(args.tokens_dir))
+if args.so_tokenizar:
+    print(f"Pronto: tokenizer em {tokenizer_path} e {len(train_data):,} tokens de treino + {len(val_data):,} de "
+          f"validação em {args.tokens_dir}.")
+    sys.exit(0)
 if len(val_data) < block * 10 or len(train_data) < block * 100:
     raise SystemExit(f"Poucos dados ({len(train_data)} tokens). Adicione mais livros.")
 
@@ -288,9 +358,8 @@ if len(val_data) < block * 10 or len(train_data) < block * 100:
 model = build_model(cfg).to(device)
 # torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
 # Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
-rodar_modelo = torch.compile(model) if args.compile and use_cuda else model
 n_params = model.num_params()
-tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block
+tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block * MUNDO
 print(f"Tokens: {len(train_data):,} | Parâmetros: {n_params:,} | "
       f"tokens/parâmetro: {len(train_data) / n_params:.1f} (ideal ≈ 20) | "
       f"{tokens_por_passo:,} tokens por passo, {cfg['max_steps']:,} passos "
@@ -353,21 +422,53 @@ class Antecipador:
         self.thread.join(timeout=5)
 
 
+class ComPerda(torch.nn.Module):
+    """O modelo e a perda num módulo só (o DistributedDataParallel embrulha os dois). Com perda_pedacos, a saída (head)
+    e a perda são calculadas em pedaços de tokens e refeitas no backward (checkpoint): os logits do lote inteiro nunca
+    ficam guardados."""
+
+    def __init__(self, m):
+        super().__init__()
+        self.m = m
+
+    def forward(self, x, y):
+        if not perda_pedacos:
+            logits = self.m(x)
+            return F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1))
+        h = self.m(x, so_estado=True)
+        h, alvos = h.reshape(-1, h.size(-1)), y.reshape(-1)
+        pedaco = 8192
+        total = h.new_zeros((), dtype=torch.float32)
+        for i in range(0, h.size(0), pedaco):
+            total = total + torch.utils.checkpoint.checkpoint(
+                lambda hh, yy: F.cross_entropy(self.m.head(hh).float(), yy, reduction="sum"),
+                h[i:i + pedaco], alvos[i:i + pedaco], use_reentrant=False)
+        return total / alvos.numel()
+
+
+# torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
+# Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
+avaliar_perda = ComPerda(model)
+ddp = None
+rodar_modelo = avaliar_perda
+if distribuido:
+    ddp = rodar_modelo = torch.nn.parallel.DistributedDataParallel(
+        avaliar_perda, device_ids=[LOCAL] if use_cuda else None)
+if args.compile and use_cuda:
+    rodar_modelo = torch.compile(rodar_modelo)
+
+
 def perda(x, y):
-    """Entropia cruzada média. Com perda_pedacos, a saída (head) e a perda são calculadas em pedaços de tokens e
-    refeitas no backward (checkpoint): os logits do lote inteiro nunca ficam guardados."""
-    if not perda_pedacos:
-        logits = rodar_modelo(x)
-        return F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1))
-    h = rodar_modelo(x, so_estado=True)
-    h, alvos = h.reshape(-1, h.size(-1)), y.reshape(-1)
-    pedaco = 8192
-    total = h.new_zeros((), dtype=torch.float32)
-    for i in range(0, h.size(0), pedaco):
-        total = total + torch.utils.checkpoint.checkpoint(
-            lambda hh, yy: F.cross_entropy(model.head(hh).float(), yy, reduction="sum"),
-            h[i:i + pedaco], alvos[i:i + pedaco], use_reentrant=False)
-    return total / alvos.numel()
+    return rodar_modelo(x, y)
+
+
+def media_entre_processos(valor):
+    """A mesma média em todos os processos (a validação e as decisões de parar não podem divergir)."""
+    if not distribuido:
+        return valor
+    t = torch.tensor([float(valor)], device=device)
+    dist.all_reduce(t)
+    return t.item() / MUNDO
 
 
 @torch.no_grad()
@@ -377,9 +478,9 @@ def evaluate():
     for _ in range(cfg["eval_iters"]):
         x, y = get_batch(val_data)
         with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-            losses.append(perda(x, y).item())
+            losses.append(avaliar_perda(x, y).item())
     model.train()
-    return sum(losses) / len(losses)
+    return media_entre_processos(sum(losses) / len(losses))
 
 
 # ---------- Otimizador ----------
@@ -448,7 +549,7 @@ if not retomado and args.resume and best_path.exists():
     cfg["paciencia_desde"] = max(cfg["warmup_steps"] * 2, cfg["max_steps"] // 4)
     cfg["passos_antes"] = antes.get("passos_antes", 0) + ckpt.get("step", 0)
     cfg["tokens_antes"] = antes.get("tokens_antes", 0) + ckpt.get("step", 0) * antes.get("batch_size", 0) * \
-        antes.get("accum", 1) * antes.get("block_size", 0)
+        antes.get("accum", 1) * antes.get("block_size", 0) * antes.get("mundo", 1)
     print(f"Pesos carregados de {best_path} (val loss {ckpt['val_loss']:.4f}); estendendo com agendamento novo: "
           f"{cfg['max_steps']:,} passos, taxa máxima {cfg['learning_rate']:g}, parada antecipada só depois do "
           f"passo {cfg['paciencia_desde']:,} (já foram {cfg['passos_antes']:,} passos, "
@@ -457,7 +558,9 @@ if not retomado and args.resume and best_path.exists():
 
 
 def salvar_ultimo(step):
-    """Estado completo (pesos, otimizador, passo, sorteios) para continuar se a sessão cair."""
+    """Estado completo (pesos, otimizador, passo, sorteios) para continuar se a sessão cair. Só o processo 0 grava."""
+    if not principal:
+        return
     tmp = last_path.with_suffix(".tmp")
     acelerador.salvar({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                        "scaler": scaler.state_dict(), "config": cfg, "step": step, "best_val": best_val,
@@ -471,7 +574,9 @@ def salvar_ultimo(step):
 start = time.time()
 tokens_feitos, inicio_janela = 0, time.time()
 model.train()
-antecipador = Antecipador(train_data, cfg["batch_size"], [0, start_step])
+antecipador = Antecipador(train_data, cfg["batch_size"], [0, start_step, RANK])
+limite = time.time() + args.horas * 3600 if args.horas else None
+parou_por_tempo = False
 
 for step in range(start_step, cfg["max_steps"] + 1):
     for group in optimizer.param_groups:
@@ -482,8 +587,9 @@ for step in range(start_step, cfg["max_steps"] + 1):
         marker = ""
         if val_loss < best_val:
             best_val, evals_without_gain, marker = val_loss, 0, "  <- melhor, salvo"
-            acelerador.salvar({"model": model.state_dict(), "config": cfg, "step": step,
-                               "val_loss": val_loss}, best_path, device)
+            if principal:
+                acelerador.salvar({"model": model.state_dict(), "config": cfg, "step": step,
+                                   "val_loss": val_loss}, best_path, device)
         elif step >= cfg.get("paciencia_desde", 0):
             evals_without_gain += 1
         print(f"step {step:>6} | val loss {val_loss:.4f} (ppl {math.exp(val_loss):.0f}) | "
@@ -495,13 +601,25 @@ for step in range(start_step, cfg["max_steps"] + 1):
             break
         salvar_ultimo(step)
 
+    # Limite de tempo (--horas): guarda o ponto de retomada e para. A decisão é a mesma em todos os processos.
+    if limite and step % 10 == 0 and step > start_step:
+        if media_entre_processos(1.0 if time.time() > limite else 0.0) > 0:
+            salvar_ultimo(step)
+            parou_por_tempo = True
+            print(f"Limite de {args.horas:g} h: parado no passo {step:,} de {cfg['max_steps']:,}. Rode de novo com "
+                  "--resume (MODO \"continuar\") para continuar daqui.", flush=True)
+            break
+
     optimizer.zero_grad(set_to_none=True)
     try:
-        for _ in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum
+        for micro in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum (× processos)
             x, y = antecipador.proximo()
-            with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-                loss = perda(x, y) / cfg["accum"]
-            scaler.scale(loss).backward()
+            # Com vários processos, os gradientes só são somados entre eles na última passada da acumulação.
+            sincronizar = ddp is None or micro == cfg["accum"] - 1
+            with (contextlib.nullcontext() if sincronizar else ddp.no_sync()):
+                with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
+                    loss = perda(x, y) / cfg["accum"]
+                scaler.scale(loss).backward()
     except torch.cuda.OutOfMemoryError:
         # "auto": o micro-lote maior não coube. Volta para a metade (mais acumulação, mesmos tokens) e refaz o passo.
         if not micro_auto or cfg["batch_size"] <= 1 or step > start_step + 20:
@@ -530,14 +648,23 @@ for step in range(start_step, cfg["max_steps"] + 1):
 
     if step % 100 == 0:
         agora = time.time()
-        print(f"step {step:>6} | train loss {loss.item() * cfg['accum']:.4f} | "
+        valor = loss.item()  # em todos os processos (na TPU, ler o valor só no processo 0 pode travar os outros)
+        print(f"step {step:>6} | train loss {valor * cfg['accum']:.4f} | "
               f"{tokens_feitos / max(1e-9, agora - inicio_janela):,.0f} tokens/s", flush=True)
         tokens_feitos, inicio_janela = 0, agora
 
 antecipador.fechar()
+if distribuido:
+    dist.barrier()  # o processo 0 terminou de gravar
+if parou_por_tempo:
+    if distribuido:
+        dist.destroy_process_group()
+    sys.exit(0)
 # Terminou (passos ou early stopping): o próximo "continuar" parte do melhor, com agendamento novo.
-if last_path.exists():
+if principal and last_path.exists():
     last_path.unlink()
+if distribuido:
+    dist.destroy_process_group()
 print("=" * 40)
 print(f"Pré-treino concluído. Melhor val loss: {best_val:.4f} -> {best_path}")
 print("Referência: val loss > 4.5 = ainda não aprendeu gramática; < 3.5 = frases já fazem sentido.")
