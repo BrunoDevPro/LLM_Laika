@@ -23,7 +23,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-.venv\Scripts\python -m pip install tokenizers numpy
+.venv\Scripts\python -m pip install "tokenizers<1" numpy
 if errorlevel 1 ( echo Erro ao instalar as bibliotecas. & pause & exit /b 1 )
 echo.
 echo === Pronto! Agora abra o conversar.bat ===

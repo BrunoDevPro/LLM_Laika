@@ -27,6 +27,8 @@ public final class Caderno {
         /** String, Long, Double ou Boolean. */
         public final Object padrao;
         public final List<String> opcoes;
+        /** Barrinha (#@param {type:"slider"}): limites e passo; passo 0 = não é barrinha. */
+        public double minimo, maximo, passo;
 
         Parametro(String nome, String tipo, Object padrao, List<String> opcoes) {
             this.nome = nome;
@@ -116,9 +118,20 @@ public final class Caderno {
         String tipo = t.find() ? t.group(1)
                 : padrao instanceof Boolean ? "boolean" : padrao instanceof Long ? "integer"
                 : padrao instanceof Double ? "number" : "string";
-        if (tipo.equals("slider")) tipo = "number";
+        if (tipo.equals("slider")) {
+            Parametro p = new Parametro(nome, "number", padrao, Collections.emptyList());
+            p.minimo = limite(spec, "min", 0);
+            p.maximo = limite(spec, "max", 100);
+            p.passo = limite(spec, "step", 1);
+            return p;
+        }
         if (!tipo.equals("integer") && !tipo.equals("number") && !tipo.equals("boolean")) tipo = "string";
         return new Parametro(nome, tipo, padrao, Collections.emptyList());
+    }
+
+    private static double limite(String spec, String chave, double padrao) {
+        Matcher m = Pattern.compile("\\b" + chave + "\\s*:\\s*([0-9.]+)").matcher(spec);
+        return m.find() ? Double.parseDouble(m.group(1)) : padrao;
     }
 
     /** O valor de um literal do Python: "texto", 'texto', 12, 0.5, True, False. */
