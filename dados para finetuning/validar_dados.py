@@ -1,0 +1,217 @@
+"""Confere os arquivos de mensagens e conversas novas da Laika antes da entrega.
+
+    python validar_dados.py <pasta com os .jsonl>            (durante a geração: aprova lotes parciais)
+    python validar_dados.py <pasta com os .jsonl> --final    (entrega: também exige todas as metas cumpridas)
+
+Cada linha de cada .jsonl é uma lista JSON de 1 a 5 trocas [pergunta, resposta]:
+    [["Pergunta 1", "Resposta 1"], ["Pergunta 2", "Resposta 2"]]
+
+Nomes dos arquivos:
+    mensagens_<categoria>_NN.jsonl   -> só itens de 1 troca
+    conversas_<N>trocas_NN.jsonl     -> só itens de N trocas (N = 2, 3, 4 ou 5)
+
+Termina com "APROVADO" ou com a lista de problemas (e código de saída 1).
+"""
+
+import collections
+import json
+import random
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+CATEGORIAS = {
+    "escrita": 7500, "diaadia": 3500, "pedidos": 3000, "curiosidades": 3000, "mundo": 3000,
+    "imaginacao": 2000, "sentimentos": 1500, "simnao": 1500, "laika": 1000, "brincadeiras": 1000,
+    "ia": 500, "naosei": 1000,
+}
+CONVERSAS = {2: 4000, 3: 3000, 4: 2000, 5: 1000}
+
+MAX_PALAVRAS_PERGUNTA = 80
+MAX_PALAVRAS_PERGUNTA_COM_TEXTO = 220   # pedidos de reescrever/resumir trazem o texto junto
+MAX_PALAVRAS_RESPOSTA = 180
+MAX_PALAVRAS_CONVERSA = 1000
+MAX_ABERTURA = 0.01      # nenhuma abertura (3 primeiras palavras da resposta) em mais de 1% das respostas
+MAX_ABERTURA_CAT = 0.03  # nem em mais de 3% das respostas de uma categoria
+MIN_DISTINCT2 = 0.40     # pares de palavras distintos numa amostra de 5.000 respostas
+# A mesma pergunta de seguimento ("Pode fazer mais curto?") pode repetir até 200 vezes: as mensagens do usuário não
+# entram na perda do treino (só as respostas), então repetir pedidos não causa decoreba. Respostas: sempre únicas.
+MAX_PERGUNTA_SEGUIMENTO = 200
+CONTEXTO = re.compile(r"^\s*contexto\s*:", re.I)  # o formato do RAG ("Contexto: ...") não pode abrir um texto
+
+PROIBIDAS = [
+    "chatgpt", "openai", "gpt", "gemini", "claude", "anthropic", "copilot", "llama", "qwen", "mistral",
+    "bard", "alexa", "siri", "madeira", "areia",
+]
+FRASES_PROIBIDAS = [
+    "legal vou lembrar do seu time", "que bom em que posso ajudar hoje", "oi tudo bem com voce",
+    "o mar azul vem me chamar", "sem problema corrigido", "tudo bem vou lembrar do jeito certo",
+    "entendi anotei a correcao", "otima pergunta", "excelente pergunta", "boa pergunta",
+    "como modelo de linguagem nao", "como uma ia nao", "espero ter ajudado",
+]
+EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
+MARKDOWN = re.compile(r"(\*\*|__|^#|```|^\s*[-*] \*\*)", re.M)
+
+
+def norm(s):
+    s = unicodedata.normalize("NFD", s.lower())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", s).split())
+
+
+def palavras(s):
+    return len(s.split())
+
+
+def main(pasta, final=False):
+    pasta = Path(pasta)
+    erros, avisos = [], []
+    por_cat = collections.Counter()
+    por_trocas = collections.Counter()
+    primeiras, respostas, seguimentos = {}, {}, collections.Counter()
+    aberturas, aberturas_cat = collections.Counter(), collections.defaultdict(collections.Counter)
+    simnao = collections.Counter()
+    todas = []
+
+    arquivos = sorted(pasta.glob("*.jsonl"))
+    if not arquivos:
+        print("Nenhum .jsonl em", pasta)
+        sys.exit(1)
+    for arq in arquivos:
+        m1 = re.fullmatch(r"mensagens_([a-z]+)_(\d{2})\.jsonl", arq.name)
+        m2 = re.fullmatch(r"conversas_([2-5])trocas_(\d{2})\.jsonl", arq.name)
+        if not (m1 or m2):
+            erros.append(f"{arq.name}: nome fora do padrão")
+            continue
+        cat = m1.group(1) if m1 else None
+        if m1 and cat not in CATEGORIAS:
+            erros.append(f"{arq.name}: categoria desconhecida '{cat}'")
+            continue
+        n_esperado = 1 if m1 else int(m2.group(1))
+        for num, linha in enumerate(arq.read_text(encoding="utf-8").splitlines(), 1):
+            onde = f"{arq.name}:{num}"
+            if not linha.strip():
+                erros.append(f"{onde}: linha vazia")
+                continue
+            try:
+                item = json.loads(linha)
+            except ValueError as e:
+                erros.append(f"{onde}: JSON inválido ({e})")
+                continue
+            if (not isinstance(item, list) or len(item) != n_esperado
+                    or not all(isinstance(t, list) and len(t) == 2 and all(isinstance(x, str) and x.strip()
+                                                                            for x in t) for t in item)):
+                erros.append(f"{onde}: precisa ser uma lista de {n_esperado} troca(s) [pergunta, resposta]")
+                continue
+            if m1:
+                por_cat[cat] += 1
+            else:
+                por_trocas[n_esperado] += 1
+            total = 0
+            for i, (q, a) in enumerate(item):
+                total += palavras(q) + palavras(a)
+                for txt, papel in ((q, "pergunta"), (a, "resposta")):
+                    if "<|" in txt:
+                        erros.append(f"{onde}: {papel} com token especial")
+                    if CONTEXTO.match(txt):
+                        erros.append(f"{onde}: {papel} começando com 'Contexto:' (formato do RAG)")
+                    if EMOJI.search(txt):
+                        erros.append(f"{onde}: {papel} com emoji")
+                    if MARKDOWN.search(txt):
+                        erros.append(f"{onde}: {papel} com markdown (negrito, títulos, código)")
+                    if txt != txt.strip() or "  " in txt:
+                        erros.append(f"{onde}: {papel} com espaços sobrando")
+                    n = norm(txt)
+                    for p in PROIBIDAS:
+                        if re.search(rf"\b{p}\b", n):
+                            erros.append(f"{onde}: {papel} com palavra proibida '{p}'")
+                    for f in FRASES_PROIBIDAS:
+                        if f in n:
+                            erros.append(f"{onde}: {papel} com frase proibida '{f}'")
+                limite_q = MAX_PALAVRAS_PERGUNTA_COM_TEXTO if ("\n" in q or palavras(q) > 60) else MAX_PALAVRAS_PERGUNTA
+                if palavras(q) > limite_q:
+                    erros.append(f"{onde}: pergunta com {palavras(q)} palavras (máx. {limite_q})")
+                if palavras(a) > MAX_PALAVRAS_RESPOSTA:
+                    erros.append(f"{onde}: resposta com {palavras(a)} palavras (máx. {MAX_PALAVRAS_RESPOSTA})")
+                nq, na = norm(q), norm(a)
+                if i == 0:
+                    if nq in primeiras:
+                        erros.append(f"{onde}: primeira mensagem repetida (igual a {primeiras[nq]})")
+                    primeiras.setdefault(nq, onde)
+                else:
+                    seguimentos[nq] += 1
+                if na in respostas:
+                    erros.append(f"{onde}: resposta repetida (igual a {respostas[na]})")
+                respostas.setdefault(na, onde)
+                ab = " ".join(na.split()[:3])
+                aberturas[ab] += 1
+                aberturas_cat[cat or f"conversas{n_esperado}"][ab] += 1
+                todas.append(a)
+                if cat == "simnao":
+                    primeira = na.split()[0] if na else ""
+                    if primeira not in ("sim", "nao"):
+                        erros.append(f"{onde}: sim ou não precisa começar com 'Sim' ou 'Não'")
+                    simnao[primeira] += 1
+            if total > MAX_PALAVRAS_CONVERSA:
+                erros.append(f"{onde}: conversa com {total} palavras (máx. {MAX_PALAVRAS_CONVERSA})")
+
+    for q, n in seguimentos.items():
+        if n > MAX_PERGUNTA_SEGUIMENTO:
+            erros.append(f"pergunta de seguimento '{q}' repetida {n} vezes (máx. {MAX_PERGUNTA_SEGUIMENTO})")
+    n_resp = max(1, len(todas))
+    for ab, n in aberturas.most_common(5) if n_resp >= 1000 else []:  # com poucas respostas, % não diz nada
+        if n / n_resp > MAX_ABERTURA:
+            erros.append(f"abertura '{ab}' em {100 * n / n_resp:.1f}% das respostas (máx. {100 * MAX_ABERTURA:.0f}%)")
+    for cat, c in aberturas_cat.items():
+        tot = sum(c.values())
+        if tot >= 300:
+            ab, n = c.most_common(1)[0]
+            if n / tot > MAX_ABERTURA_CAT:
+                erros.append(f"{cat}: abertura '{ab}' em {100 * n / tot:.1f}% (máx. {100 * MAX_ABERTURA_CAT:.0f}%)")
+    if simnao:
+        s = simnao["sim"] / max(1, sum(simnao.values()))
+        if not 0.4 <= s <= 0.6:
+            erros.append(f"simnao: {100 * s:.0f}% começam com 'Sim' (precisa ficar entre 40% e 60%)")
+    amostra = random.Random(0).sample(todas, min(5000, len(todas)))
+    pares = [tuple(w[i:i + 2]) for r in amostra for w in [norm(r).split()] for i in range(len(w) - 1)]
+    d2 = len(set(pares)) / max(1, len(pares))
+    if len(todas) >= 1000 and d2 < MIN_DISTINCT2:
+        erros.append(f"distinct-2 = {d2:.3f} (mínimo {MIN_DISTINCT2})")
+
+    print("Mensagens por categoria (feito / meta):")
+    for cat, meta in CATEGORIAS.items():
+        marca = "" if por_cat[cat] >= meta else "   <- falta"
+        print(f"  {cat:13s} {por_cat[cat]:6d} / {meta}{marca}")
+        if por_cat[cat] < meta:
+            avisos.append(f"{cat}: {por_cat[cat]} de {meta}")
+    print("Conversas por número de trocas (feito / meta):")
+    for n, meta in CONVERSAS.items():
+        marca = "" if por_trocas[n] >= meta else "   <- falta"
+        print(f"  {n} trocas      {por_trocas[n]:6d} / {meta}{marca}")
+        if por_trocas[n] < meta:
+            avisos.append(f"conversas de {n} trocas: {por_trocas[n]} de {meta}")
+    print(f"Respostas: {len(todas)} | distinct-2 (amostra de 5 mil): {d2:.3f} | "
+          f"aberturas mais comuns: {', '.join(f'{a!r} {100 * n / n_resp:.2f}%' for a, n in aberturas.most_common(3))}")
+    if simnao:
+        print(f"Sim ou não: {simnao['sim']} começam com Sim, {simnao['nao']} com Não")
+
+    if final and avisos:
+        erros += [f"meta não cumprida: {a}" for a in avisos]
+    if erros:
+        print(f"\n{len(erros)} PROBLEMA(S):")
+        for e in erros[:200]:
+            print("  -", e)
+        if len(erros) > 200:
+            print(f"  ... e mais {len(erros) - 200}")
+        sys.exit(1)
+    if avisos:
+        print("\nLOTE APROVADO (formato e variedade ok; para a entrega, rode com --final; ainda faltam: "
+              + "; ".join(avisos) + ")")
+    else:
+        print("\nAPROVADO")
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--final"]
+    main(args[0] if args else ".", final="--final" in sys.argv[1:])
