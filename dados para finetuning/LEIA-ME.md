@@ -10,7 +10,8 @@ Gerador enxuto (uma chamada por arquivo, tokens registrados em `uso.tsv`):
 
     python gerar.py mensagens_diaadia_02.jsonl 200 "temas deste lote"
 
-Regras pedidas depois do lote 1, já no validador: tamanho das respostas variado, no máximo 2% dos pedidos
+Regras pedidas depois do lote 1, já no validador: tamanho natural (curtas: 1 a 3 frases), "agradeço" em vez de
+"obrigado", no máximo 2% dos pedidos
 com o mesmo começo, sem perguntas de `data/avaliacao` (`perguntas_proibidas.txt`), sem números que o pedido
 não deu, sim ou não sem repetir a pergunta. O lote 1 ainda **não** passa nelas.
 

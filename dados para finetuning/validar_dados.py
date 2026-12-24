@@ -64,7 +64,11 @@ def palavras(s):
     return len(s.split())
 
 
-MAX_FRASES_MESMO_TAMANHO = 0.40  # nenhum número de frases em mais de 40% das respostas de uma categoria
+# Tamanho natural: conversa, sim ou não e curiosidade têm 1 a 3 frases, a maioria com 1 ou 2; 4 ou 5 só quando a
+# pergunta pede explicação ou passo a passo
+CURTAS = {"diaadia", "curiosidades", "mundo", "imaginacao", "sentimentos", "simnao", "laika", "ia", "naosei"}
+PEDE_EXPLICACAO = re.compile(r"\b(expli\w*|passo|como|por que)\b")
+MAX_COM_3_OU_MAIS = 0.50
 MIN_RESPOSTAS_TAMANHO = 50
 MAX_INICIO_PEDIDO = 0.02         # as mesmas 3 primeiras palavras em no máximo 2% dos pedidos (primeira mensagem)
 MIN_PEDIDOS_INICIO = 200
@@ -167,6 +171,10 @@ def main(pasta, final=False):
                         erros.append(f"{onde}: terceira pessoa com 'A pessoa'")
                     if not re.search(r"[^.!?:\n\s]\s+[A-ZÀ-Ú][a-zà-ú]+", q):
                         erros.append(f"{onde}: terceira pessoa sem dizer o nome de quem é")
+                if cat in CURTAS and n_frases(a) > 3 and not PEDE_EXPLICACAO.search(nq):
+                    erros.append(f"{onde}: {n_frases(a)} frases sem a pergunta pedir explicação (máx. 3)")
+                if re.search(r"\bobrigado\b" if cat != "escrita" else r"\bobrigad[oa]\b", na) and "obrigad" not in nq:
+                    erros.append(f"{onde}: 'obrigado/obrigada' sem pista de gênero (use 'agradeço')")
                 if cat == "escrita":
                     dados = " ".join(x for x, _ in item[:i + 1])
                     sem_lista = re.sub(r"(?m)^\s*\d+[.)]\s+", "", a)
@@ -205,10 +213,10 @@ def main(pasta, final=False):
             erros.append(f"pergunta de seguimento '{q}' repetida {n} vezes (máx. {MAX_PERGUNTA_SEGUIMENTO})")
     for c, t in tamanhos.items():
         tot = sum(t.values())
-        if tot >= MIN_RESPOSTAS_TAMANHO:
-            for f, n in t.items():
-                if n / tot > MAX_FRASES_MESMO_TAMANHO:
-                    erros.append(f"{c}: {100 * n / tot:.0f}% das respostas com {f} frase(s) (máx. 40%)")
+        if c in CURTAS and tot >= MIN_RESPOSTAS_TAMANHO:
+            longas = sum(n for f, n in t.items() if f >= 3)
+            if longas / tot > MAX_COM_3_OU_MAIS:
+                erros.append(f"{c}: {100 * longas / tot:.0f}% das respostas com 3 frases ou mais (a maioria: 1 ou 2)")
     pedidos = sum(inicios.values())
     if pedidos >= MIN_PEDIDOS_INICIO:
         for ab, n in inicios.most_common():
