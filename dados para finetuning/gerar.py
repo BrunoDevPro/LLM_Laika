@@ -59,7 +59,7 @@ def main():
            "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"]
     with tempfile.TemporaryDirectory() as vazia:  # fora do repositório: nenhum CLAUDE.md é lido
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=vazia,
-                           env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000"})
+                           env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000"})
     try:
         saida = json.loads(r.stdout)
     except ValueError:
