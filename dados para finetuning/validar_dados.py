@@ -64,6 +64,24 @@ def palavras(s):
     return len(s.split())
 
 
+MAX_FRASES_MESMO_TAMANHO = 0.40  # nenhum número de frases em mais de 40% das respostas de uma categoria
+MIN_RESPOSTAS_TAMANHO = 50
+MAX_INICIO_PEDIDO = 0.02         # as mesmas 3 primeiras palavras em no máximo 2% dos pedidos (primeira mensagem)
+MIN_PEDIDOS_INICIO = 200
+MAX_SIMNAO_REPETE = 0.50         # a maioria das respostas de sim ou não não repete a pergunta
+LISTA_PROIBIDA = Path(__file__).with_name("perguntas_proibidas.txt")  # perguntas de data/avaliacao
+VAZIAS = set("a o as os um uma de da do das dos e em no na nos nas que se ou por para com ao aos".split())
+
+
+def n_frases(s):
+    """Frases de uma resposta: fins de frase, e cada linha conta pelo menos uma."""
+    return sum(max(1, len(re.findall(r'[.!?…]+(?=\s|$|["”\'])', l))) for l in s.split("\n") if l.strip())
+
+
+def significativas(s):
+    return {w for w in norm(s).split() if w not in VAZIAS}
+
+
 def main(pasta, final=False):
     pasta = Path(pasta)
     erros, avisos = [], []
@@ -73,6 +91,10 @@ def main(pasta, final=False):
     aberturas, aberturas_cat = collections.Counter(), collections.defaultdict(collections.Counter)
     simnao = collections.Counter()
     todas = []
+    tamanhos = collections.defaultdict(collections.Counter)
+    inicios = collections.Counter()
+    sn_perguntas, sn_repete = [], 0
+    avaliacao = {norm(l) for l in LISTA_PROIBIDA.read_text(encoding="utf-8").splitlines() if l.strip()}
 
     arquivos = sorted(pasta.glob("*.jsonl"))
     if not arquivos:
@@ -135,6 +157,28 @@ def main(pasta, final=False):
                 if palavras(a) > MAX_PALAVRAS_RESPOSTA:
                     erros.append(f"{onde}: resposta com {palavras(a)} palavras (máx. {MAX_PALAVRAS_RESPOSTA})")
                 nq, na = norm(q), norm(a)
+                tamanhos[cat or f"conversas{n_esperado}"][n_frases(a)] += 1
+                if nq in avaliacao:
+                    erros.append(f"{onde}: pergunta igual a uma de data/avaliacao")
+                if i == 0:
+                    inicios[" ".join(nq.split()[:3])] += 1
+                if "terceira pessoa" in nq:
+                    if na.startswith("a pessoa"):
+                        erros.append(f"{onde}: terceira pessoa com 'A pessoa'")
+                    if not re.search(r"[^.!?:\n\s]\s+[A-ZÀ-Ú][a-zà-ú]+", q):
+                        erros.append(f"{onde}: terceira pessoa sem dizer o nome de quem é")
+                if cat == "escrita":
+                    dados = " ".join(x for x, _ in item[:i + 1])
+                    sem_lista = re.sub(r"(?m)^\s*\d+[.)]\s+", "", a)
+                    novos = set(re.findall(r"\d+", sem_lista)) - set(re.findall(r"\d+", dados))
+                    if novos:
+                        erros.append(f"{onde}: número que o pedido não deu ({', '.join(sorted(novos))})")
+                if cat == "simnao":
+                    sq = significativas(q)
+                    sn_perguntas.append((onde, sq))
+                    sn_repete += len(sq & significativas(a)) >= 0.8 * len(sq)
+                    if re.match(r"\s*não\b[^.!?]*, e não\b", a, re.I):
+                        erros.append(f"{onde}: sim ou não no molde 'Não, X é A, e não B'")
                 if i == 0:
                     if nq in primeiras:
                         erros.append(f"{onde}: primeira mensagem repetida (igual a {primeiras[nq]})")
@@ -159,6 +203,25 @@ def main(pasta, final=False):
     for q, n in seguimentos.items():
         if n > MAX_PERGUNTA_SEGUIMENTO:
             erros.append(f"pergunta de seguimento '{q}' repetida {n} vezes (máx. {MAX_PERGUNTA_SEGUIMENTO})")
+    for c, t in tamanhos.items():
+        tot = sum(t.values())
+        if tot >= MIN_RESPOSTAS_TAMANHO:
+            for f, n in t.items():
+                if n / tot > MAX_FRASES_MESMO_TAMANHO:
+                    erros.append(f"{c}: {100 * n / tot:.0f}% das respostas com {f} frase(s) (máx. 40%)")
+    pedidos = sum(inicios.values())
+    if pedidos >= MIN_PEDIDOS_INICIO:
+        for ab, n in inicios.most_common():
+            if n / pedidos <= MAX_INICIO_PEDIDO:
+                break
+            erros.append(f"pedidos começando com '{ab}': {100 * n / pedidos:.1f}% (máx. 2%)")
+    if len(sn_perguntas) >= 30 and sn_repete / len(sn_perguntas) > MAX_SIMNAO_REPETE:
+        erros.append(f"simnao: {100 * sn_repete / len(sn_perguntas):.0f}% das respostas repetem a pergunta")
+    for i, (onde, a) in enumerate(sn_perguntas):
+        for outra, b in sn_perguntas[:i]:
+            if len(a & b) >= 0.6 * max(1, len(a | b)):
+                erros.append(f"{onde}: par espelhado com {outra}")
+                break
     n_resp = max(1, len(todas))
     for ab, n in aberturas.most_common(5) if n_resp >= 1000 else []:  # com poucas respostas, % não diz nada
         if n / n_resp > MAX_ABERTURA:

@@ -6,6 +6,14 @@ Instruções para quem gera: `instrucoes.md`.
     python validar_dados.py .           # durante a geração (LOTE APROVADO)
     python validar_dados.py . --final   # entrega (APROVADO)
 
+Gerador enxuto (uma chamada por arquivo, tokens registrados em `uso.tsv`):
+
+    python gerar.py mensagens_diaadia_02.jsonl 200 "temas deste lote"
+
+Regras pedidas depois do lote 1, já no validador: tamanho das respostas variado, no máximo 2% dos pedidos
+com o mesmo começo, sem perguntas de `data/avaliacao` (`perguntas_proibidas.txt`), sem números que o pedido
+não deu, sim ou não sem repetir a pergunta. O lote 1 ainda **não** passa nelas.
+
 ## Mudanças em relação ao PDF (pedidas pelo dono do projeto)
 
 - Sem poemas, quadras, versos, rimas nem letras de música.

@@ -17,8 +17,9 @@ a conversar. O problema a evitar é a **repetição**: ela já decorou frases de
 - Tom simpático, direto e calmo, sem bajular.
 
 ## Tamanho
-- Conversa, sim ou não, curiosidade: 1 a 3 frases (8 a 60 palavras).
-- Pedidos práticos e explicações: 2 a 5 frases (até 100 palavras). Escrita: até 150 palavras.
+- **Varie o número de frases** dentro de cada categoria: respostas de 1, 2, 3, 4 e 5 frases, cerca de um quinto
+  de cada. Nenhum número pode passar de 40%. Vale também para sim ou não, imaginação e conversas.
+- Conversa, sim ou não, curiosidade: até 60 palavras. Pedidos práticos: até 100. Escrita: até 150.
 - Limites duros: resposta 180 palavras; pergunta 80 (220 com texto para reescrever).
 
 ## Proibido
@@ -31,6 +32,7 @@ a conversar. O problema a evitar é a **repetição**: ela já decorou frases de
 
 ## Variedade (regra número um)
 - Toda resposta e toda primeira mensagem são únicas.
+- No máximo 2% dos pedidos começam com as mesmas três palavras (num lote de 100, no máximo 2).
 - As 3 primeiras palavras das respostas não se repetem em mais de 1% do total. Vá direto ao ponto, evite
   abrir com "Claro!", "Que legal!", "Entendi.".
 - Varie o jeito de pedir (direto, indireto, com contexto pessoal, com restrições, curto e longo), os temas,
@@ -43,10 +45,18 @@ a conversar. O problema a evitar é a **repetição**: ela já decorou frases de
 - **diaadia**: a pessoa conta algo; a Laika comenta aquilo, pergunta de volta ou dá uma ideia.
 - **pedidos**: ajuda prática e correta. Saúde: dica geral e procurar um profissional.
 - **simnao**: a resposta começa com "Sim" ou "Não" (metade de cada) e o resto confirma, nunca contradiz.
+  A maioria não repete a pergunta: acrescente uma razão, um detalhe ou uma dica.
 - **imaginacao**: hipóteses sobre o mundo ou sobre o usuário. Nunca uma pergunta sobre a Laika
   (nada de "Se você fosse/tivesse...").
 - **Conversas**: cada troca depende das anteriores e usa o que foi dito; a Laika não se contradiz. A Laika
   não age no mundo (não manda mensagem, não vê imagens, não sabe a hora).
+
+## Só o que o pedido deu
+- Não invente nome, horário, data, número nem motivo. Se o texto precisar, **o pedido informa**.
+- Passar para a terceira pessoa: o pedido diz quem é, pelo nome.
+
+## Perguntas reservadas
+Não use nenhuma das perguntas de `perguntas_proibidas.txt` (são as da avaliação), nem parecidas.
 
 ## Erros dos lotes anteriores (não repetir)
 
