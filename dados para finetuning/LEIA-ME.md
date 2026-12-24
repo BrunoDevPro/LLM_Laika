@@ -1,11 +1,29 @@
 # Dados para finetuning
 
-Especificação: `Laika_dados_conversa.pdf`. Validador: `validar_dados.py`.
+Especificação original: `Laika_dados_conversa.pdf`. Validador (com as metas novas): `validar_dados.py`.
+Instruções para quem gera: `instrucoes.md`.
 
     python validar_dados.py .           # durante a geração (LOTE APROVADO)
     python validar_dados.py . --final   # entrega (APROVADO)
 
-## Mudança em relação à especificação
+## Mudanças em relação ao PDF (pedidas pelo dono do projeto)
 
-Os poemas e quadras (1.500) foram tirados a pedido do dono do projeto: `escrita` passa de 9.000 para 7.500
-e as mensagens simples, de 30.000 para 28.500. O validador desta pasta já usa a meta nova; o PDF é o original.
+- Sem poemas, quadras, versos, rimas nem letras de música.
+- `imaginacao` e "imaginação continuada": nenhuma pergunta sobre a Laika (essas ficam na categoria `laika`).
+
+| Mensagens simples | Meta |
+|---|---|
+| escrita | 8.600 (reescrever um texto: 2.000) |
+| demais categorias | como no PDF |
+| **total** | **29.600** |
+
+| Conversas por família | Meta |
+|---|---|
+| Escrita com ajustes | 4.000 |
+| Seguimento de pergunta | 2.500 |
+| Pedidos práticos com ajustes | 2.000 |
+| Dia a dia e memória | 800 |
+| Imaginação continuada | 800 |
+| Mudança de assunto e volta | 600 |
+| Apoio | 100 |
+| **total** | **10.800** (2 trocas 4.300, 3: 3.300, 4: 2.100, 5: 1.100) |

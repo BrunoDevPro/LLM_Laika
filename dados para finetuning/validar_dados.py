@@ -22,11 +22,11 @@ import unicodedata
 from pathlib import Path
 
 CATEGORIAS = {
-    "escrita": 7500, "diaadia": 3500, "pedidos": 3000, "curiosidades": 3000, "mundo": 3000,
+    "escrita": 8600, "diaadia": 3500, "pedidos": 3000, "curiosidades": 3000, "mundo": 3000,
     "imaginacao": 2000, "sentimentos": 1500, "simnao": 1500, "laika": 1000, "brincadeiras": 1000,
     "ia": 500, "naosei": 1000,
 }
-CONVERSAS = {2: 4000, 3: 3000, 4: 2000, 5: 1000}
+CONVERSAS = {2: 4300, 3: 3300, 4: 2100, 5: 1100}
 
 MAX_PALAVRAS_PERGUNTA = 80
 MAX_PALAVRAS_PERGUNTA_COM_TEXTO = 220   # pedidos de reescrever/resumir trazem o texto junto
