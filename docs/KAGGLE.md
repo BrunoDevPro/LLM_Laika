@@ -13,7 +13,7 @@ Os notebooks ficam em `kaggle/`: **`dados.ipynb`** (baixa e tokeniza, sem aceler
 1. **Importar os notebooks**: no Kaggle, **+ Create → New Notebook → File → Import Notebook** e escolha o arquivo
    (ou cole o link do GitHub do `.ipynb`). Deixe os dois **Private**.
 2. **Dados** (uma vez): `dados.ipynb` com **Accelerator: None** e **Internet: On** → **Save Version → Save & Run All
-   (Commit)**. Baixa Wikipédia, Carolina, livros e ~5,7 bilhões de tokens do GigaVerbo (~2 h, ~0,9 milhão de
+   (Commit)**. Baixa Wikipédia, Carolina e ~5,7 bilhões de tokens do GigaVerbo (~2 h, ~0,9 milhão de
    tokens/s), treina o tokenizer de 24 mil e grava ~13 GB de tokens no Output. Não gasta cota de acelerador.
 3. **Teste da TPU**: `treino_tpu.ipynb`, **+ Add Input → Your Work → Notebooks → Dados**, **Accelerator: TPU v5e-8**,
    `MODO = "teste"`, Save & Run All. ~15–20 min: mostra se o TorchTPU funciona com os 8 chips e a velocidade

@@ -124,7 +124,7 @@ quando o pedido usa o nome (`NAME_USE`: frase, poema, letras, escreva, use...), 
 
 ```bash
 # Local (CPU), teste rápido
-pip install torch tokenizers numpy
+pip install torch "tokenizers<1" numpy
 python prepare_data.py --max-books 20 --wiki 2000
 python train.py --preset tiny
 python rag.py build
@@ -461,6 +461,13 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
     (convertendo cada peso para float na hora) quase não ganhava velocidade no PC (50 → 48 ms/token); com a conta em
     inteiros, 54,6 → 34,8 ms/token num modelo sorteado do tamanho do de 100M (`Int8Test`, `LAIKA_BENCH=1`). O formato
     do arquivo e o `exportar_modelo.py` não mudam. Não foi conferido com o 100M de verdade (sem checkpoint aqui).
+
+49. **Barrinhas e só dados bons** (24/12, app 0.21.0-alpha, pedido do usuário): a célula 3 tem o preset `sob_medida`
+    (padrão) com `PARAMETROS_MILHOES` e `TOKENS_BILHOES` (`#@param` tipo slider, desenhados como barrinha no app;
+    `config.sob_medida` escolhe as medidas, o número de passos vem dos tokens, `PASSOS > 0` manda no lugar). Os livros
+    do Gutenberg saíram dos notebooks (download, pré-treino, fine-tuning e índice: `rag.py build --sem-livros`); os
+    padrões dos scripts Python não mudaram. A célula 2 baixa o Carolina na quantidade escolhida e só `dat,uni,wik`.
+    `tokenizers<1` em todas as instalações: a 1.0 removeu `tokenizers.trainers`.
 
 ## 8. Limitações conhecidas
 

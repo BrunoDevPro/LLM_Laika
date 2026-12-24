@@ -25,12 +25,16 @@ import queue
 import threading
 
 import acelerador
-from config import PRESETS
+from config import PRESETS, sob_medida
 from data_utils import SPECIAL_TOKENS, EOT_TOKEN, UNK_TOKEN
 from model import build_model
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--preset", default="tiny", choices=PRESETS.keys())
+parser.add_argument("--preset", default="tiny", choices=[*PRESETS, "sob_medida"])
+parser.add_argument("--parametros-milhoes", type=float, default=200,
+                    help="preset sob_medida: tamanho do modelo, em milhões de parâmetros")
+parser.add_argument("--tokens-bilhoes", type=float, default=2.5,
+                    help="preset sob_medida: tokens de treino, em bilhões (define o número de passos)")
 parser.add_argument("--books", nargs="+",
                     default=["data/books", "data/wiki", "data/modern", "data/carolina", "data/gigaverbo",
                              "data/conversas"],
@@ -77,7 +81,13 @@ parser.add_argument("--resume", action="store_true",
                          "ou parte dos pesos do pretrain_best.pt com um agendamento novo")
 args = parser.parse_args()
 
-cfg = dict(PRESETS[args.preset])
+if args.preset == "sob_medida":
+    cfg = sob_medida(args.parametros_milhoes)
+    passos = max(100, round(args.tokens_bilhoes * 1e9 / (cfg["batch_size"] * cfg["accum"] * cfg["block_size"])))
+    cfg.update(max_steps=passos, warmup_steps=min(1000, max(100, passos // 20)),
+               eval_every=max(100, min(500, passos // 20)))
+else:
+    cfg = dict(PRESETS[args.preset])
 cfg.setdefault("accum", 1)
 cfg["preset"] = args.preset
 for chave, valor in [("max_steps", args.max_steps), ("batch_size", args.batch_size), ("eval_iters", args.eval_iters),

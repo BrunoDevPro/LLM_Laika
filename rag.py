@@ -398,12 +398,15 @@ def main():
     b = sub.add_parser("build", help="monta o índice de busca")
     b.add_argument("--db", default=DEFAULT_DB)
     b.add_argument("--force", action="store_true")
+    b.add_argument("--sem-livros", action="store_true", help="deixa os livros do Gutenberg fora do índice")
     s = sub.add_parser("search", help="testa uma busca")
     s.add_argument("question")
     s.add_argument("--db", default=DEFAULT_DB)
     args = parser.parse_args()
 
     if args.cmd == "build":
+        if args.sem_livros:
+            SOURCES[:] = [s for s in SOURCES if s[1] != "livro"]
         build(args.db, args.force)
     else:
         index = RagIndex(args.db)

@@ -21,6 +21,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -537,7 +538,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
         // com MODO "continuar". Os dados incluem 300 mil conversas do GigaVerbo-v2-SFT para o fine-tuning.
         botao(a4, "Dados para 100M", false, v -> {
             valores.put("2.ARTIGOS", "todos (~1,1 milhão)");
-            valores.put("2.CAROLINA", "true");
+            valores.put("2.CAROLINA", "tudo");
             valores.put("2.GIGAVERBO", "1,5 bilhão de tokens");
             valores.put("2.SFT", "300 mil conversas");
             gpu = "nenhuma";
@@ -819,6 +820,10 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
             pai.addView(b);
             return;
         }
+        if (p.passo > 0) {
+            montarBarrinha(pai, chave, p, Double.parseDouble(valor(c, p)));
+            return;
+        }
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.HORIZONTAL);
         l.setGravity(Gravity.CENTER_VERTICAL);
@@ -861,6 +866,40 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
             l.addView(e);
         }
         pai.addView(l);
+    }
+
+    /** Parâmetro "slider" do notebook: nome e valor em cima, a barrinha embaixo. */
+    private void montarBarrinha(LinearLayout pai, String chave, Caderno.Parametro p, double atual) {
+        TextView rotulo = texto(p.nome + ": " + numero(atual), 14, R.color.texto_laika, false);
+        rotulo.setPadding(0, dp(8), 0, 0);
+        pai.addView(rotulo);
+        SeekBar b = new SeekBar(this);
+        b.setMax((int) Math.round((p.maximo - p.minimo) / p.passo));
+        b.setProgress((int) Math.round((atual - p.minimo) / p.passo));
+        b.setPadding(dp(8), dp(8), dp(16), dp(8));
+        b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int i, boolean doUsuario) {
+                if (!doUsuario) return;
+                double v = p.minimo + i * p.passo;
+                valores.put(chave, numero(v));
+                rotulo.setText(p.nome + ": " + numero(v));
+            }
+
+            public void onStartTrackingTouch(SeekBar s) {
+            }
+
+            public void onStopTrackingTouch(SeekBar s) {
+                guardarEscolhas();
+            }
+        });
+        pai.addView(b, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** 200.0 -> "200", 2.5 -> "2.5" (o mesmo formato do Caderno.textoDoPadrao). */
+    private static String numero(double v) {
+        v = Math.round(v * 1000) / 1000.0;
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
     }
 
     // --- rodar ---

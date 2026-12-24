@@ -268,7 +268,7 @@ def _carolina_docs(caminho):
             el.clear()
 
 
-def download_carolina(pasta, taxonomias, com_wikipedia=False):
+def download_carolina(pasta, taxonomias, com_wikipedia=False, max_tokens=0):
     """Baixa o Corpus Carolina (as taxonomias pedidas), um .xml.gz por vez, e grava o texto em
     data/carolina/carolina_<arquivo>.txt. Continua de onde parou (data/carolina/.pronto).
 
@@ -281,7 +281,12 @@ def download_carolina(pasta, taxonomias, com_wikipedia=False):
     feitos = set(estado.get("arquivos", []))
     total_docs = estado.get("docs", 0)
     inicio = time.time()
+    def chegou():  # ~4 bytes por token
+        return max_tokens > 0 and sum(f.stat().st_size for f in pasta.glob("*.txt")) / 4 >= max_tokens
+
     for cod in taxonomias:
+        if chegou():
+            break
         tax = CAROLINA_TAXONOMIAS.get(cod)
         if tax is None:
             raise SystemExit(f"Taxonomia do Carolina desconhecida: {cod} (use {', '.join(CAROLINA_TAXONOMIAS)})")
@@ -291,6 +296,8 @@ def download_carolina(pasta, taxonomias, com_wikipedia=False):
             print(f"Carolina: não consegui listar {tax}: {error}")
             continue
         for rel in lista:
+            if chegou():
+                break
             chave = f"{tax}/{rel}"
             if chave in feitos:
                 continue
@@ -716,6 +723,8 @@ def main():
     parser.add_argument("--qa-auto-dir", default="data/qa_auto")
     parser.add_argument("--carolina", nargs="?", const=CAROLINA_PADRAO, default=None,
                         help=f"baixa o Corpus Carolina (taxonomias separadas por vírgula; sem valor: {CAROLINA_PADRAO})")
+    parser.add_argument("--carolina-tokens", type=float, default=0,
+                        help="para de baixar o Carolina ao chegar a ~N tokens na pasta (0 = tudo)")
     parser.add_argument("--carolina-dir", default="data/carolina")
     parser.add_argument("--gigaverbo", type=float, default=0,
                         help="tokens do GigaVerbo-v2 a baixar (ex.: 1.5e9 = 1,5 bilhão; 0 = não baixar)")
@@ -743,7 +752,8 @@ def main():
         n = args.wiki if args.wiki > 0 else 10 ** 9
         download_wikipedia(Path(args.wiki_dir), Path(args.qa_auto_dir), n)
     if args.carolina:
-        download_carolina(Path(args.carolina_dir), [c.strip() for c in args.carolina.split(",") if c.strip()])
+        download_carolina(Path(args.carolina_dir), [c.strip() for c in args.carolina.split(",") if c.strip()],
+                          max_tokens=int(args.carolina_tokens))
     if args.gigaverbo > 0:
         download_gigaverbo(Path(args.gigaverbo_dir), int(args.gigaverbo), toxico_max=args.gigaverbo_toxico_max)
     if args.sft > 0:
