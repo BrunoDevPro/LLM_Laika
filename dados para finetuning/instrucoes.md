@@ -47,3 +47,19 @@ a conversar. O problema a evitar é a **repetição**: ela já decorou frases de
   (nada de "Se você fosse/tivesse...").
 - **Conversas**: cada troca depende das anteriores e usa o que foi dito; a Laika não se contradiz. A Laika
   não age no mundo (não manda mensagem, não vê imagens, não sabe a hora).
+
+## Erros dos lotes anteriores (não repetir)
+
+- **imaginacao:** nunca pergunte nada à Laika. "Você" na pergunta é a Laika: nem "Se você fosse...",
+  nem "O que você faria?" ou "Qual você escolheria?". Use "eu", "as pessoas" ou o mundo.
+- Não invente o que o pedido não deu: horário, endereço, remédio, cupom, prazo, motivo.
+- Reescrita e ajuste não perdem nem trocam informação; o que já estava na conversa continua.
+- Ao passar para a terceira pessoa, não escreva "A pessoa...".
+- "Mais curto" é cortar de verdade; se pediu N palavras ou frases, conte.
+- Confira fatos e física, inclusive nas histórias. Na dúvida, não afirme. Cuidado com conselhos de segurança.
+- Releia histórias e conversas procurando contradição; não cite o que nunca foi dito.
+- Não solte um assunto novo no fim da conversa. Mudança de assunto só vale se a conversa **volta** ao primeiro.
+- Varie o pedido: não comece dezenas de itens com "Escreva uma mensagem...", "Frase para...", "Descreva...".
+- **simnao:** sem pares espelhados ("tem três lados?" / "tem quatro lados?") e sem o molde "Não, X é A, e não B".
+  Nem toda resposta deve repetir a pergunta como afirmação.
+- O pedido do usuário precisa fazer sentido. Não presuma o gênero dele ("vocês podem sentir juntas").
