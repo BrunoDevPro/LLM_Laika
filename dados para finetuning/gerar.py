@@ -73,6 +73,7 @@ def main():
     u = saida.get("usage", {})
     linha = [a.arquivo, a.modelo, len(bons)] + [u.get(k, 0) for k in (
         "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
+    linha += [saida.get("total_cost_usd", 0), round(saida.get("duration_ms", 0) / 1000), saida.get("num_turns", 0)]
     with open(Path(a.saida) / "uso.tsv", "a", encoding="utf-8") as f:
         f.write("\t".join(map(str, linha)) + "\n")
     print(f"{len(bons)} de {a.quantos} itens em {destino}; tokens: {linha[3:]}")
