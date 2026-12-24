@@ -15,6 +15,7 @@ Termina com "APROVADO" ou com a lista de problemas (e código de saída 1).
 
 import collections
 import json
+import os
 import random
 import re
 import sys
@@ -271,7 +272,7 @@ def main(pasta, final=False):
         erros += [f"meta não cumprida: {a}" for a in avisos]
     if erros:
         print(f"\n{len(erros)} PROBLEMA(S):")
-        for e in erros[:200]:
+        for e in erros[:int(os.environ.get("MAX_ERROS", 200))]:
             print("  -", e)
         if len(erros) > 200:
             print(f"  ... e mais {len(erros) - 200}")
