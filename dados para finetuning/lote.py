@@ -1,6 +1,6 @@
 """Gera muitos arquivos com o gerar.py, 5 de cada vez, até o custo somado chegar ao teto.
 
-    python lote.py <pasta de saída> <teto em US$>
+    python lote.py <pasta de saída> <teto em US$> [categorias a deixar de fora, ex.: curiosidades]
 
 As categorias entram na proporção do que falta; cada chamada recebe temas e um jeito de pedir próprios.
 """
@@ -59,14 +59,14 @@ CONVERSA = ("Famílias: 37% escrita com ajustes, 23% seguimento de pergunta, 19%
             "1% apoio.")
 
 
-def plano():
+def plano(fora=()):
     """Lista de (prefixo do arquivo, texto da categoria), na proporção do que falta."""
     feito = collections.Counter()
     for f in PASTA.glob("*.jsonl"):
         feito[re.sub(r"_\d\d\.jsonl", "", f.name)] += len(f.read_text(encoding="utf-8").splitlines())
     metas = {f"mensagens_{c}": n for c, n in v.CATEGORIAS.items()}
     metas.update({f"conversas_{n}trocas": m for n, m in v.CONVERSAS.items()})
-    falta = {k: max(0, m - feito[k]) for k, m in metas.items()}
+    falta = {k: max(0, m - feito[k]) for k, m in metas.items() if k.split("_")[-1] not in fora}
     chamadas = []
     for k, n in falta.items():
         texto = CONVERSA if k.startswith("conversas") else CATEGORIA[k.split("_")[1]]
@@ -99,7 +99,7 @@ def main():
         return nome, [sys.executable, str(PASTA / "gerar.py"), nome, str(quantos), pedido,
                       "--modelo", "sonnet", "--saida", str(saida)]
 
-    fila, falhas = plano(), 0
+    fila, falhas = plano(sys.argv[3:]), 0
     with cf.ThreadPoolExecutor(5) as pool:
         ativas = {}
         while fila or ativas:
