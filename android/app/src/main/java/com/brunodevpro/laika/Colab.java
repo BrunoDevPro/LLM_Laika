@@ -146,7 +146,14 @@ final class Colab {
         v.pedidaEm = System.currentTimeMillis();
         l.add(v);
         gravar(c, l);
+        acompanhar(c);
+    }
+
+    /** Liga o acompanhamento em segundo plano, se há execução pedida pelo app. */
+    static void acompanhar(Context c) {
+        if (!configurado(c) || vigiadas(c).isEmpty()) return;
         agendar(c, 60_000);
+        ColabService.iniciar(c);
     }
 
     /** Agenda a próxima consulta em segundo plano (só com internet). */
@@ -156,6 +163,7 @@ final class Colab {
                 .setMinimumLatency(atrasoMs)
                 .setOverrideDeadline(atrasoMs + 15 * 60_000)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)  // volta a consultar depois de o celular reiniciar
                 .build());
     }
 
@@ -164,11 +172,21 @@ final class Colab {
      * Drive, fim). Roda fora da thread principal. Devolve true se ainda há execução em andamento.
      */
     static boolean verificar(Context c) {
+        synchronized (CONSULTA) {  // o serviço e a tarefa agendada não avisam a mesma coisa duas vezes
+            return consultar(c);
+        }
+    }
+
+    private static final Object CONSULTA = new Object();
+
+    private static boolean consultar(Context c) {
         if (!configurado(c)) return false;
         GitHub g = github(c);
         List<Vigiada> l = vigiadas(c);
         List<Vigiada> continuam = new ArrayList<>();
+        java.util.Set<String> vistas = new java.util.HashSet<>();
         for (Vigiada v : l) {
+            vistas.add(v.pedido);
             try {
                 GitHub.Execucao e = null;
                 if (v.id == 0) {
@@ -198,10 +216,16 @@ final class Colab {
                 if (url == null) c.getSystemService(NotificationManager.class).cancel(NOTIF_BASE + (int) (v.id % 1000) * 2);
                 v.ultimoTitulo = ver == null ? null : ver.titulo;
             } catch (IOException erro) {
-                continuam.add(v);  // sem internet ou GitHub fora do ar: tenta de novo depois
+                // sem internet ou GitHub fora do ar: tenta de novo depois (por um dia, senão o serviço não pararia
+                // nunca com um token vencido)
+                if (System.currentTimeMillis() - v.pedidaEm < 24 * 3_600_000L) continuam.add(v);
             }
         }
-        gravar(c, continuam);
+        synchronized (Colab.class) {
+            // Um pedido feito enquanto a consulta rodava não pode sumir da lista.
+            for (Vigiada v : vigiadas(c)) if (!vistas.contains(v.pedido)) continuam.add(v);
+            gravar(c, continuam);
+        }
         return !continuam.isEmpty();
     }
 

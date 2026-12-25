@@ -243,6 +243,7 @@ public class MainActivity extends ComponentActivity implements Motor.Ouvinte {
     @Override
     protected void onStart() {
         super.onStart();
+        Colab.acompanhar(this);
         motor.adicionarOuvinte(this);
         conversaTrocada();
         estadoMudou();
