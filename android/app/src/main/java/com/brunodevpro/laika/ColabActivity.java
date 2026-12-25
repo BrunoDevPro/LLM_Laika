@@ -1,6 +1,9 @@
 package com.brunodevpro.laika;
 
 import android.Manifest;
+import android.provider.Settings;
+import android.os.PowerManager;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -199,6 +202,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
         motor.adicionarOuvinte(this);
         painel.atualizar();
         montarTudo();
+        Colab.acompanhar(this);
         if (Colab.configurado(this)) {
             atualizar(true);
             // O saldo muda devagar: consulta sozinho se a última consulta tem mais de 2 horas.
@@ -216,7 +220,7 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
         ui.removeCallbacks(periodico);
         motor.removerOuvinte(this);
         guardarEscolhas();
-        if (!Colab.vigiadas(this).isEmpty()) Colab.agendar(this, 60_000);
+        Colab.acompanhar(this);
         super.onStop();
     }
 
@@ -942,11 +946,25 @@ public class ColabActivity extends ComponentActivity implements Motor.Ouvinte {
                 .setNegativeButton("Cancelar", null).show();
     }
 
+    /** Sem isto, com a tela apagada há muito tempo, o Android corta a internet e os avisos só chegam ao abrir o app. */
+    @SuppressLint("BatteryLife")
+    private void pedirSemRestricaoDeBateria() {
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        new AlertDialog.Builder(this).setTitle("Avisos com o app fechado")
+                .setMessage("Para os avisos do Colab chegarem na hora, mesmo com a tela apagada, o Android precisa "
+                        + "liberar a Laika da economia de bateria. Toque em Liberar e depois em Permitir.")
+                .setPositiveButton("Liberar", (d, w) -> startActivity(new Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))))
+                .setNegativeButton("Agora não", null).show();
+    }
+
     private void rodar(String celulasPedidas, String parametros) {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             pedirNotificacoes.launch(Manifest.permission.POST_NOTIFICATIONS);
         }
+        pedirSemRestricaoDeBateria();
         String ramo = Colab.ramo(this), g = gpu, nb = notebook;
         Toast.makeText(this, "Enviando o pedido…", Toast.LENGTH_SHORT).show();
         rede.execute(() -> {

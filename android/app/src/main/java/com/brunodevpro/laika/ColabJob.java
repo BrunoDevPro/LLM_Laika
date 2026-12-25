@@ -9,8 +9,11 @@ public class ColabJob extends JobService {
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
             boolean continuar = Colab.verificar(this);
-            if (continuar) Colab.agendar(this, 3 * 60_000);
             jobFinished(params, false);
+            if (continuar) {
+                Colab.agendar(this, 3 * 60_000);
+                ColabService.iniciar(this);  // depois de reiniciar o celular, ou se o Android parou o serviço
+            }
         }, "laika-colab").start();
         return true;
     }
