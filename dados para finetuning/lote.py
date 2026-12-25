@@ -6,6 +6,7 @@ As categorias entram na proporção do que falta; cada chamada recebe temas e um
 """
 import collections
 import concurrent.futures as cf
+import math
 import random
 import re
 import subprocess
@@ -70,7 +71,8 @@ def plano(fora=()):
     chamadas = []
     for k, n in falta.items():
         texto = CONVERSA if k.startswith("conversas") else CATEGORIA[k.split("_")[1]]
-        for i in range(max(1, round(n / sum(falta.values()) * 140))):
+        rende = 64 if ("4trocas" in k or "5trocas" in k) else 92  # itens aproveitados por chamada
+        for i in range(min(max(1, round(n / sum(falta.values()) * 140)), math.ceil(n / rende))):  # sem passar da meta
             chamadas.append((k, texto.replace("{sub}", SUBTIPOS[i % len(SUBTIPOS)]), (i + 0.5) / max(1, n)))
     # intercaladas, para que o corte pelo teto mantenha a proporção
     ordem = collections.defaultdict(list)
