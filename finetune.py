@@ -199,7 +199,21 @@ qa_texts = load_qa_examples(args.qa)
 # coerentes (tools/conversas_coerentes.py), em que a resposta depende de algo dito várias mensagens antes.
 conv_texts = []
 conversas_fora = {n.strip() for n in args.conversas_fora.split(",") if n.strip()}
+# Títulos de chat: o app pede sem Contexto e sem histórico (Motor.java), então eles saem daqui, ficam fora do RAG e
+# do histórico e voltam aos exemplos escritos na hora de tokenizar. Os data/qa/titulos*.jsonl não são conversas.
+PEDIDO_TITULO = "Dê um título curto para esta conversa: "
+titulo_texts = [t for t in qa_texts if split_conversation(t)[1].startswith(PEDIDO_TITULO)]
+qa_texts = [t for t in qa_texts if not split_conversation(t)[1].startswith(PEDIDO_TITULO)]
+for titulos_path in sorted(Path(args.qa).glob("titulos*.jsonl")):
+    if titulos_path.name in conversas_fora:
+        continue
+    novos = [chat_turn(q, a) for line in titulos_path.read_text(encoding="utf-8").splitlines() if line.strip()
+             for q, a in json.loads(line)]
+    print(f"  {titulos_path.name}: {len(novos)} títulos")
+    titulo_texts += novos
 for conversas_path in sorted(Path(args.qa).glob("*.jsonl")):
+    if conversas_path.name.startswith("titulos"):
+        continue
     if conversas_path.name in conversas_fora:
         print(f"  {conversas_path.name}: fica de fora (--conversas-fora)")
         continue
@@ -500,6 +514,7 @@ def encode_chat(texts, identity=frozenset()):
 
 
 # Resumos escritos à mão (pedidos de resumo com o texto na mensagem) ganham peso extra, como a identidade.
+qa_texts += titulo_texts  # sem Contexto nem histórico, como o app pede
 resumo_texts = [t for t in qa_texts if t not in identity_texts and wants_summary(split_conversation(t)[1])
                 and not split_conversation(t)[1].startswith("Dê um título")]
 resumo_set = set(resumo_texts)
