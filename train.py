@@ -39,6 +39,11 @@ parser.add_argument("--books", nargs="+",
                     default=["data/books", "data/wiki", "data/modern", "data/carolina", "data/gigaverbo",
                              "data/conversas"],
                     help="pastas com .txt para o pré-treino (as que não existirem são ignoradas)")
+parser.add_argument("--dados-tokens", type=int, default=None,
+                    help="preparar só ~N tokens dos textos, a mesma fração do começo de cada arquivo (0 = todos; no "
+                         "sob_medida, o padrão é o pedido em --tokens-bilhoes)")
+parser.add_argument("--tokenizer", default=None,
+                    help="usa este tokenizer.json em vez de treinar um (para comparar modelos com o mesmo vocabulário)")
 parser.add_argument("--modern-repeat", type=int, default=3,
                     help="quantas vezes os textos de data/modern entram no treino (são poucos e modernos)")
 parser.add_argument("--conversas-repeat", type=int, default=None,
@@ -81,11 +86,23 @@ parser.add_argument("--resume", action="store_true",
                          "ou parte dos pesos do pretrain_best.pt com um agendamento novo")
 args = parser.parse_args()
 
+dados_tokens = args.dados_tokens  # 0 = todos os textos
 if args.preset == "sob_medida":
     cfg = sob_medida(args.parametros_milhoes)
-    passos = max(100, round(args.tokens_bilhoes * 1e9 / (cfg["batch_size"] * cfg["accum"] * cfg["block_size"])))
-    cfg.update(max_steps=passos, warmup_steps=min(1000, max(100, passos // 20)),
-               eval_every=max(100, min(500, passos // 20)))
+    alvo_tokens = args.tokens_bilhoes * 1e9
+    # Poucos tokens (experimentos com menos de ~10 por parâmetro): passos menores, senão o treino teria meia dúzia
+    # de ajustes dos pesos. Primeiro menos acumulação, depois lote menor (no mínimo 8 exemplos).
+    bloco = cfg["block_size"]
+    while cfg["accum"] > 1 and alvo_tokens / (cfg["batch_size"] * cfg["accum"] * bloco) < 1000:
+        cfg["accum"] //= 2
+    while cfg["batch_size"] > 8 and alvo_tokens / (cfg["batch_size"] * cfg["accum"] * bloco) < 300:
+        cfg["batch_size"] //= 2
+    passo_tokens = cfg["batch_size"] * cfg["accum"] * bloco
+    passos = max(20, round(alvo_tokens / passo_tokens))
+    cfg.update(max_steps=passos, warmup_steps=min(1000, max(10, passos // 20)),
+               eval_every=max(10, min(500, passos // 20)))
+    if dados_tokens is None:  # só o necessário: o que o treino vai ler (com PASSOS, passos x tokens por passo)
+        dados_tokens = int(args.max_steps * passo_tokens if args.max_steps else alvo_tokens)
 else:
     cfg = dict(PRESETS[args.preset])
 cfg.setdefault("accum", 1)
@@ -193,6 +210,11 @@ elif args.resume and tokenizer_path.exists():
 elif distribuido:
     raise SystemExit("Com vários processos (torchrun), o tokenizer e os tokens precisam estar prontos: rode antes com "
                      "--so-tokenizar (um processo só) e use --tokens-prontos.")
+elif args.tokenizer:
+    tokenizer = Tokenizer.from_file(args.tokenizer)
+    if Path(args.tokenizer).resolve() != tokenizer_path.resolve():
+        shutil.copy(args.tokenizer, tokenizer_path)
+    print(f"Tokenizer de {args.tokenizer} ({tokenizer.get_vocab_size()} tokens)")
 else:
     tokenizer = Tokenizer(models.BPE(unk_token=UNK_TOKEN))
     tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
@@ -229,6 +251,8 @@ def assinatura(files):
     h.update(f"repeat={args.modern_repeat}".encode())
     if REPETIR["conversas"] not in (0, 1):
         h.update(f"conversas={REPETIR['conversas']}".encode())
+    if dados_tokens:
+        h.update(f"tokens={dados_tokens}".encode())
     for f in files:
         h.update(f"{f.parent.name}/{f.name}:{f.stat().st_size}\n".encode())
     return h.hexdigest()[:16]
@@ -247,11 +271,48 @@ def pedacos(texto, tamanho=1 << 20):
     return partes
 
 
-def grupos_para_tokenizar(files, max_chars=32 << 20, max_arquivos=16):
+def fracao_dos_textos(files, alvo):
+    """Que fração do começo de cada arquivo dá ~alvo tokens de treino (os 5% de validação à parte). A medida de
+    tokens por byte sai de uma amostra de cada pasta, porque o português de cada fonte rende diferente."""
+    por_pasta = {}
+    for f in files:
+        por_pasta.setdefault(f.parent.name, []).append(f)
+    total, bytes_por_char = 0.0, {}
+    for nome, arquivos in por_pasta.items():
+        passo = max(1, len(arquivos) // 5)
+        textos = []
+        for f in arquivos[::passo][:5]:
+            with open(f, encoding="utf-8", errors="ignore") as g:
+                textos.append(g.read(100_000))
+        n_bytes = sum(len(t.encode("utf-8")) for t in textos)
+        n_tokens = sum(len(e.ids) for e in tokenizer.encode_batch(textos))
+        bytes_por_char[nome] = n_bytes / max(1, sum(map(len, textos)))
+        total += sum(f.stat().st_size for f in arquivos) * n_tokens / max(1, n_bytes) * max(1, REPETIR.get(nome, 1))
+    return min(1.0, alvo / 0.95 / max(1.0, total)), bytes_por_char
+
+
+def ler_texto(path, fracao=1.0, bytes_por_char=None):
+    """O arquivo inteiro ou o começo dele (fracao), cortado no fim de um parágrafo ou de uma linha."""
+    if fracao >= 1.0:
+        return path.read_text(encoding="utf-8")
+    n = max(200, int(path.stat().st_size * fracao / (bytes_por_char or {}).get(path.parent.name, 1.0)))
+    with open(path, encoding="utf-8") as g:
+        texto = g.read(n + 1)
+    if len(texto) <= n:
+        return texto
+    texto = texto[:n]
+    for marca in ("\n\n", "\n", " "):
+        fim = texto.rfind(marca)
+        if fim > n // 2:
+            return texto[:fim]
+    return texto
+
+
+def grupos_para_tokenizar(files, fracao=1.0, bytes_por_char=None, max_chars=32 << 20, max_arquivos=16):
     """Junta arquivos em grupos de até 16 arquivos ou ~32 milhões de caracteres: (arquivos, textos, nº de pedaços)."""
     grupo, textos, partes, chars = [], [], [], 0
     for path in files:
-        p = pedacos(path.read_text(encoding="utf-8"))
+        p = pedacos(ler_texto(path, fracao, bytes_por_char))
         grupo.append(path)
         textos += p
         partes.append(len(p))
@@ -296,8 +357,14 @@ def tokenizar_para_disco(files, pasta):
         dtype = np.uint16 if tokenizer.get_vocab_size() <= 65535 else np.uint32
         n_treino = n_val = feitos = avisado = 0
         inicio = ultimo_aviso = time.time()
+        fracao, bytes_por_char = 1.0, None
+        if dados_tokens:
+            fracao, bytes_por_char = fracao_dos_textos(files, dados_tokens)
+            print(f"Preparando ~{dados_tokens / 1e6:,.1f} milhões de tokens: {100 * fracao:.3g}% do começo de cada "
+                  "arquivo." if fracao < 1 else
+                  f"Pedidos {dados_tokens / 1e6:,.0f} milhões de tokens, mais do que os textos têm: entram todos.")
         with open(treino, "wb") as ft, open(val, "wb") as fv:
-            for grupo, textos, partes in grupos_para_tokenizar(files):
+            for grupo, textos, partes in grupos_para_tokenizar(files, fracao, bytes_por_char):
                 # encode_batch tokeniza em paralelo. Arquivos pequenos vão inteiros (os mesmos tokens de antes);
                 # os grandes (Carolina, GigaVerbo) vão em pedaços de ~1 MB, para não gastar dezenas de GB de RAM.
                 codigos = tokenizer.encode_batch(textos)
@@ -371,7 +438,7 @@ model = build_model(cfg).to(device)
 n_params = model.num_params()
 tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block * MUNDO
 print(f"Tokens: {len(train_data):,} | Parâmetros: {n_params:,} | "
-      f"tokens/parâmetro: {len(train_data) / n_params:.1f} (ideal ≈ 20) | "
+      f"tokens/parâmetro: {len(train_data) / n_params:.3g} (ideal ≈ 20) | "
       f"{tokens_por_passo:,} tokens por passo, {cfg['max_steps']:,} passos "
       f"(~{tokens_por_passo * cfg['max_steps'] / max(1, len(train_data)):.1f} passadas pelos dados)")
 
@@ -592,7 +659,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
     for group in optimizer.param_groups:
         group["lr"] = lr_at(step)
 
-    if step % cfg["eval_every"] == 0 and not (retomado and step == start_step):
+    if (step % cfg["eval_every"] == 0 or step == cfg["max_steps"]) and not (retomado and step == start_step):
         val_loss = evaluate()
         marker = ""
         if val_loss < best_val:
