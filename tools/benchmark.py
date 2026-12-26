@@ -1,6 +1,10 @@
 """Benchmarks em português: CALAME-PT e LAMBADA-PT (o modelo precisa acertar a ÚLTIMA palavra do texto).
 
   python tools/benchmark.py --checkpoints checkpoints checkpoints_laika200
+  python tools/benchmark.py --projetos "Laika Ember V1.4" "Laika Peony 1.5" --drive /content/drive/MyDrive/LLM_Laika
+
+Com --projetos, cada nome é um PROJETO do Drive ("padrão" = a pasta checkpoints) ou um modelo publicado pelo app no
+GitHub (nome do release): este é baixado e convertido de volta (tools/recuperar_do_app.py).
 
 Medidas (quanto maior o acerto, melhor; quanto menor a perplexidade, melhor):
   * acerto: a escolha mais provável do modelo é a palavra certa, token por token (o critério do lm-evaluation-harness,
@@ -16,8 +20,12 @@ import argparse
 import json
 import math
 import re
+import shutil
+import subprocess
 import sys
 import time
+import unicodedata
+import urllib.request
 from pathlib import Path
 
 import torch
@@ -35,6 +43,59 @@ CONJUNTOS = {
 # Publicados (card do Tucano-1b1 no Hugging Face), para comparar na mesma tabela: (CALAME-PT, LAMBADA-PT) em %.
 REFERENCIAS = {"Tucano-160m": (52.31, 28.16), "Tucano-630m": (56.55, 33.13), "Tucano-1b1": (58.24, 34.70),
                "GlórIA-1b3": (52.79, 27.71)}
+REPO = "BrunoDevPro/LLM_Laika"
+
+
+def simples(texto):
+    """Sem acentos, maiúsculas nem pontuação: "Laika Ember V1.4" -> "laika ember v1 4"."""
+    sem = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", sem).strip()
+
+
+def pasta_do_projeto(nome, drive):
+    """A pasta do PROJETO no Drive (a mesma regra da célula 1 do notebook)."""
+    if simples(nome) in ("padrao", "checkpoints"):
+        return Path(drive) / "checkpoints"
+    return Path(drive) / ("checkpoints_" + (simples(nome).replace(" ", "_") or "projeto"))
+
+
+def lancamentos():
+    with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases?per_page=100") as r:
+        return json.load(r)
+
+
+def achar_release(nome, releases):
+    """O .zip do release com esse nome (ou tag); None se não houver."""
+    for release in releases:
+        if simples(nome) in (simples(release.get("name") or ""), simples(release["tag_name"])):
+            for anexo in release["assets"]:
+                if anexo["name"].lower().endswith(".zip"):
+                    return anexo["browser_download_url"]
+    return None
+
+
+def resolver(nome, drive, arquivos, temporaria):
+    """A pasta com o modelo `nome`: a do projeto no Drive ou a recuperada do release publicado."""
+    pasta = pasta_do_projeto(nome, drive)
+    if any((pasta / a).exists() for a in arquivos):
+        return pasta
+    releases = lancamentos()
+    url = achar_release(nome, releases)
+    if not url:
+        raise SystemExit(f"Não achei \"{nome}\": nem a pasta {pasta} nem um modelo publicado no GitHub. Publicados: "
+                         + ", ".join(r.get("name") or r["tag_name"] for r in releases))
+    destino = Path(temporaria) / simples(nome).replace(" ", "_")
+    destino.mkdir(parents=True, exist_ok=True)
+    pacote = destino / "modelo.zip"
+    print(f"{nome}: baixando o modelo publicado no GitHub...", flush=True)
+    with urllib.request.urlopen(url) as resposta, open(pacote, "wb") as f:
+        shutil.copyfileobj(resposta, f, 1 << 20)
+    for arquivo in arquivos:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("recuperar_do_app.py")), str(pacote),
+                        "--saida", str(destino), "--modelo", "base" if arquivo == "pretrain_best.pt" else "chat"],
+                       check=True)
+    pacote.unlink()
+    return destino
 
 
 def carregar_conjunto(nome, limite=0, arquivo=None):
@@ -136,6 +197,9 @@ def carregar_modelo(pasta, arquivo, device):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkpoints", nargs="+", default=["checkpoints"], help="uma pasta por modelo a comparar")
+    ap.add_argument("--projetos", nargs="+", help="em vez de --checkpoints: nomes de PROJETO ou de releases")
+    ap.add_argument("--drive", default=".", help="com --projetos, onde ficam as pastas checkpoints*")
+    ap.add_argument("--temporaria", default="data/benchmark", help="onde ficam os modelos baixados do GitHub")
     ap.add_argument("--nomes", nargs="+", help="nome de cada pasta na tabela (padrão: o nome da pasta)")
     ap.add_argument("--conjuntos", nargs="+", default=list(CONJUNTOS), choices=list(CONJUNTOS))
     ap.add_argument("--modelo", default="base", choices=["base", "chat", "os-dois"])
@@ -144,6 +208,12 @@ def main():
     ap.add_argument("--arquivo-calame", help=argparse.SUPPRESS)
     ap.add_argument("--arquivo-lambada", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    arquivos = {"base": ["pretrain_best.pt"], "chat": ["finetuned.pt"],
+                "os-dois": ["pretrain_best.pt", "finetuned.pt"]}[args.modelo]
+    if args.projetos:
+        # Antes de medir: um nome errado para na hora, sem gastar a máquina.
+        args.checkpoints = [str(resolver(n, args.drive, arquivos, args.temporaria)) for n in args.projetos]
+        args.nomes = args.projetos
     if args.nomes and len(args.nomes) != len(args.checkpoints):
         ap.error("--nomes precisa ter um nome para cada pasta de --checkpoints")
 
@@ -151,8 +221,6 @@ def main():
     meia = device == "cuda"
     print("Dispositivo:", torch.cuda.get_device_name(0) if meia else "processador (demora bem mais)")
     dados = {c: carregar_conjunto(c, args.limite, getattr(args, f"arquivo_{c}")) for c in args.conjuntos}
-    arquivos = {"base": ["pretrain_best.pt"], "chat": ["finetuned.pt"],
-                "os-dois": ["pretrain_best.pt", "finetuned.pt"]}[args.modelo]
 
     resultados = []
     for i, pasta in enumerate(map(Path, args.checkpoints)):
