@@ -358,7 +358,7 @@ def dados_da_verificacao(check):
 class TesteCaderno(unittest.TestCase):
     def test_notebook_de_verdade(self):
         cel = {c.numero: c for c in lc.ler_caderno(os.path.join(lc.RAIZ, "colab.ipynb"))}
-        self.assertEqual(sorted(cel), [0, 1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(sorted(cel), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
         self.assertTrue(cel[0].so_navegador and cel[5].so_navegador)
         self.assertFalse(any(cel[n].so_navegador for n in (1, 2, 3, 4, 6, 7)))
         self.assertEqual([c.nome for c in cel.values()][1:5], ["PREPARAR", "DADOS", "PRÉ-TREINO", "FINE-TUNING"])
@@ -383,7 +383,7 @@ class TesteCaderno(unittest.TestCase):
         self.assertEqual([c.numero for c, _ in r], [1, 3, 6])
         self.assertIn("RAMO = 'meu-ramo'", r[0][1])
         self.assertIn("MODO = 'do_zero'", r[1][1])
-        for pedido, params in [("5", {}), ("0", {}), ("9", {}), ("x", {}), ("4", {"3": {"MODO": "pular"}})]:
+        for pedido, params in [("5", {}), ("0", {}), ("10", {}), ("x", {}), ("4", {"3": {"MODO": "pular"}})]:
             with self.assertRaises(lc.Falha):
                 lc.escolher_celulas(cels, pedido, params, "main")
 
