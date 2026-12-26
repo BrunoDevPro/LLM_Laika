@@ -472,7 +472,7 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
 
 49. **Barrinhas e só dados bons** (24/12, app 0.21.0-alpha, pedido do usuário): a célula 3 tem o preset `sob_medida`
     (padrão) com `PARAMETROS_MILHOES` e `TOKENS_BILHOES` (`#@param` tipo slider, desenhados como barrinha no app;
-    `config.sob_medida` escolhe as medidas, o número de passos vem dos tokens, `PASSOS > 0` manda no lugar). Os livros
+    `config.sob_medida` escolhe as medidas, o número de passos vem dos tokens, `PASSOS > 0` manda no lugar). Desde 26/12, o `sob_medida` prepara só os tokens pedidos (`train.py --dados-tokens`: a mesma fração do começo de cada arquivo, então os menores são subconjunto dos maiores), reduz lote e acumulação quando há poucos tokens (experimentos com menos de 1 token/parâmetro) e a célula 3 ganhou `TOKENS_MILHOES` e `TOKENIZADOR_DE`. Os livros
     do Gutenberg saíram dos notebooks (download, pré-treino, fine-tuning e índice: `rag.py build --sem-livros`); os
     padrões dos scripts Python não mudaram. A célula 2 baixa o Carolina na quantidade escolhida e só `dat,uni,wik`.
     `tokenizers<1` em todas as instalações: a 1.0 removeu `tokenizers.trainers`.
