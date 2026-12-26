@@ -51,6 +51,8 @@ WORKFLOW_SINAL = "sinal.yml"
 # Os testes encurtam as esperas (colab/teste_laika_colab.py).
 ESPERA_AUTORIZACAO = float(os.environ.get("LAIKA_ESPERA_AUTORIZACAO", 8 * 60))  # o drivemount desiste em 10 min
 ESPERA = float(os.environ.get("LAIKA_ESPERA_SEG", 30))  # entre consultas, quando a conexão com o Colab cai
+# Silêncio depois de "Connection was lost" para dar o "colab exec" como travado (o CLI mostra o erro e não encerra).
+SILENCIO = float(os.environ.get("LAIKA_SILENCIO_SEG", 90))
 SONDA = float(os.environ.get("LAIKA_SONDA_SEG", 600))  # entre testes de "o kernel caiu?"
 
 TITULO = re.compile(r"^#\s*(\d+)\)\s*(.+?)\s*$")
@@ -412,6 +414,15 @@ class Colab:
                 except OSError:
                     return
 
+    def matar(self):
+        """Encerra o comando atual do CLI sem cerimônia (um SIGINT poderia interromper a célula na máquina)."""
+        p = self.atual
+        if p and p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
     def sessoes(self):
         """As máquinas ligadas no servidor do Colab (`colab sessions`, 0.8+): [(nome, endereço, acelerador)]. O nome é
         "?" quando o CLI não sabe de quem é (ex.: uma máquina que o Google ligou depois de o pedido dar tempo
@@ -645,13 +656,22 @@ class Execucao:
         total = len(self.escolhidas)
         pos = next(i for i, (c, _) in enumerate(self.escolhidas) if c is celula) + 1
         self.anunciar(f"Célula {celula.numero} ({pos}/{total}): {celula.nome}", "celula")
-        nonce = secrets.token_hex(4)
-        limite = self.restante() - 30
-        if limite < 30:
-            raise Falha("acabou o tempo desta execução (o GitHub Actions para em 6 horas)")
-        _, saida = self.colab.executar(montar_execucao(celula.numero, codigo, nonce), limite, self.mostrar,
-                                       lambda: self.github.atualizar(self.estado))
-        ok = any(f"@@LAIKA_OK {celula.numero} {nonce}@@" in l for l in saida) or self.conferir(celula, nonce)
+        for vez in range(1, 4):
+            nonce = secrets.token_hex(4)
+            limite = self.restante() - 30
+            if limite < 30:
+                raise Falha("acabou o tempo desta execução (o GitHub Actions para em 6 horas)")
+            saida = self.executar_celula(montar_execucao(celula.numero, codigo, nonce), limite)
+            if any(f"@@LAIKA_OK {celula.numero} {nonce}@@" in l for l in saida):
+                ok = True
+                break
+            if vez < 3 and any("Connection was lost" in l for l in saida) and self.nao_comecou(celula, nonce):
+                self.anunciar(f"A conexão com o Colab caiu antes de a célula {celula.numero} começar; "
+                              f"tentando de novo ({vez + 1}/3)…", "celula")
+                time.sleep(min(20, ESPERA))
+                continue
+            ok = self.conferir(celula, nonce)
+            break
         info["situacao"], info["fim"] = ("ok" if ok else "erro"), int(time.time())
         if not ok and self.restante() < 60:
             raise Falha(f"acabou o tempo desta execução no meio da célula {celula.numero} ({celula.nome}): o GitHub "
@@ -663,6 +683,29 @@ class Execucao:
                             "Em geral é falta de memória (RAM) ou de unidades de computação. Rode de novo: o que já "
                             "estava salvo no Drive é reaproveitado.")
             raise Falha(f"a célula {celula.numero} ({celula.nome}) deu erro (veja o registro)")
+
+    def executar_celula(self, codigo, limite):
+        """colab exec de uma célula. O CLI às vezes mostra "RuntimeError: Connection was lost." e não encerra: sem
+        isto a máquina ficava ligada, sem fazer nada, até o limite de 6 horas."""
+        caiu = {"em": None}
+
+        def ler(linha):
+            self.mostrar(linha)
+            if "Connection was lost" in linha or caiu["em"] is not None:
+                caiu["em"] = time.monotonic()
+
+        def esperar():
+            self.github.atualizar(self.estado)
+            if caiu["em"] is not None and time.monotonic() - caiu["em"] > SILENCIO:
+                self.colab.matar()
+
+        _, saida = self.colab.executar(codigo, limite, ler, esperar)
+        return saida
+
+    def nao_comecou(self, celula, nonce):
+        """True se o código da célula nem chegou à máquina: sem a marca no arquivo de estado e o kernel livre."""
+        estado = self.colab.ler_arquivo(f"{CONTENT}/.laika/celula_{celula.numero}.txt") or ""
+        return nonce not in estado and self.colab.kernel_livre()
 
     def conferir(self, celula, nonce):
         """Sem a marca de "pronto" na saída: vê no arquivo de estado como a célula terminou."""
