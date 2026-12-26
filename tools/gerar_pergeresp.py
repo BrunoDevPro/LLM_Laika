@@ -2088,17 +2088,17 @@ def identidade_conversas():
 # =====================================================================
 PEDIDO_TITULO = "Dê um título curto para esta conversa: "
 TITULOS_FIXOS = [
-    ("Oi, tudo bem?", "Cumprimento"), ("Bom dia, Laika!", "Bom dia"), ("Olá! Como você está?", "Conversa"),
-    ("Meu nome é Ana.", "Apresentação"), ("Me ajude a estudar para a prova de matemática.", "Estudo de matemática"),
-    ("Escreva um poema sobre o mar.", "Poema sobre o mar"), ("Conte uma história curta.", "História curta"),
+    ("Oi, tudo bem?", "Saudação"), ("Bom dia, Laika!", "Saudação"), ("Olá! Como você está?", "Saudação"),
+    ("Meu nome é Ana.", "Apresentação da Ana"), ("Me ajude a estudar para a prova de matemática.", "Estudo de matemática"),
+    ("Escreva um poema sobre o mar.", "Poema sobre o mar"), ("Conte uma história curta.", "Pedido de história curta"),
     ("Quanto é 25 vezes 4?", "Conta de multiplicação"), ("Quanto é 120 dividido por 8?", "Conta de divisão"),
     ("Corrija esta frase: eu fui na escola ontem.", "Correção de frase"),
-    ("Resuma em uma frase: O menino acordou cedo e foi para a escola.", "Resumo de texto"),
-    ("Me dê dicas para dormir melhor.", "Dicas para dormir"), ("Como fazer um bolo simples?", "Receita de bolo"),
-    ("Escreva uma mensagem de aniversário para minha mãe.", "Mensagem de aniversário"),
+    ("Resuma em uma frase: O menino acordou cedo e foi para a escola.", "Resumo: menino na escola"),
+    ("Me dê dicas para dormir melhor.", "Dicas para dormir melhor"), ("Como fazer um bolo simples?", "Receita de bolo simples"),
+    ("Escreva uma mensagem de aniversário para minha mãe.", "Mensagem de aniversário para mãe"),
     ("Quem é você?", "Sobre a Laika"), ("Qual é o seu nome?", "Nome da Laika"),
-    ("Complete a frase: Quem espera", "Completar frase"), ("Traduza bom dia para o inglês.", "Tradução"),
-    ("Estou triste hoje.", "Conversa de apoio"), ("Lembre que amanhã tenho dentista.", "Lembrete"),
+    ("Complete a frase: Quem espera", "Completar um ditado"), ("Traduza bom dia para o inglês.", "Bom dia em inglês"),
+    ("Estou triste hoje.", "Desabafo de tristeza"), ("Lembre que amanhã tenho dentista.", "Lembrete do dentista"),
 ]
 CAPITAIS_TITULO = ["da França", "da Itália", "do Japão", "da Argentina", "de Portugal", "da Alemanha", "do Canadá",
                    "do Egito", "do Peru", "da Austrália", "do Chile", "do México", "da Espanha", "da Índia", "da China"]
@@ -2109,29 +2109,44 @@ def _sem_artigo_titulo(x):
     return cap(resto if art in ("o", "a", "os", "as") and resto else x)
 
 
+def _de(x):
+    """"de" + assunto, com a contração: "a chuva" -> "da chuva"."""
+    art, _, resto = x.partition(" ")
+    if resto and art.lower() in ("o", "a", "os", "as", "um", "uma"):
+        return {"o": "do ", "a": "da ", "os": "dos ", "as": "das ", "um": "de um ", "uma": "de uma "}[art.lower()] + resto
+    return "de " + x
+
+
+def _titulo(*opcoes):
+    """A primeira opção com 2 a 6 palavras e até 40 letras (o limite do app), ou None."""
+    return next((t for t in opcoes if 2 <= len(t.split()) <= 6 and len(t) <= 40), None)
+
+
 def titulos_sections():
-    """Pares (primeira mensagem -> título curto): o assunto, sem "O que é", em 1 a 5 palavras."""
+    """Pares (primeira mensagem -> título curto): o assunto e o que a pessoa quer, em 2 a 5 palavras."""
     pares = list(TITULOS_FIXOS)
     for pais in CAPITAIS_TITULO:
         pares.append((f"Qual é a capital {pais}?", f"Capital {pais}"))
     temas = [(t, False) for t in TEMAS] + [(t, True) for t in TEMAS_PASSADO]
     for i, ((assunto, curta, texto), passado) in enumerate(temas):
         x = sem_artigo(assunto, i)
+        nome = _sem_artigo_titulo(assunto)
         if i % 3 == 0:
-            art, _, resto = assunto.partition(" ")
-            pares.append((f"Faça um texto sobre {x}.",
-                          "Texto sobre " + (resto if art in ("o", "a", "os", "as") and resto else assunto)))
+            pares.append((f"Faça um texto sobre {x}.", _titulo("Texto sobre " + x, "Texto sobre " + nome.lower())))
         elif i % 3 == 1:
             verbo = "foi" if passado else ("são" if assunto.split(" ", 1)[0] in ("os", "as") else "é")
-            pares.append((f"O que {verbo} {assunto}?", _sem_artigo_titulo(assunto)))
+            modelo = ["Explicação " + _de(assunto), "O que " + verbo + " " + assunto, "Entender " + assunto][i // 3 % 3]
+            pares.append((f"O que {verbo} {assunto}?", _titulo(modelo, "Sobre " + assunto, nome)))
         else:
-            pares.append((f"Me fale sobre {x}.", _sem_artigo_titulo(assunto)))
+            modelo = ["Informações sobre " + x, "Saber mais sobre " + x, "Sobre " + assunto][i // 3 % 3]
+            pares.append((f"Me fale sobre {x}.", _titulo(modelo, "Sobre " + x, nome)))
     for i, (nome, g, nasc, morte, q_foi, o_que) in enumerate(PESSOAS_V):
-        pares.append(([f"Quem foi {nome}?", f"O que {nome} fez?", f"Me conte sobre {nome}."][i % 3], nome))
+        pares.append(([f"Quem foi {nome}?", f"O que {nome} fez?", f"Me conte sobre {nome}."][i % 3],
+                      _titulo([f"Quem foi {nome}", f"Feitos de {nome}", f"História de {nome}"][i % 3], nome)))
     for i, (nome, d, m, a, fato, mais) in enumerate(EV.EVENTOS):
+        curto = _sem_artigo_titulo(nome)
         pares.append(([f"Quando foi {nome}?", f"O que foi {nome}?", f"Por que aconteceu {nome}?"][i % 3],
-                      _sem_artigo_titulo(nome)))
-    # 1.12: o modelo copiava o começo da mensagem. Mais exemplos, com o assunto em outras palavras:
+                      _titulo(["Data " + _de(nome), "O que foi " + nome, "Motivos " + _de(nome)][i % 3], curto)))
     pares += TIT.TITULOS                                   # pedidos variados, escritos à mão
     textos = [t for m in (resumos4, resumos5, resumos6, resumos7) for t in m.TEXTOS]
     for i, ((texto, *_), tema) in enumerate(zip(textos, TIT.TEMAS_RESUMOS)):  # "Resuma: <texto>" -> "Resumo: <tema>"
@@ -2140,13 +2155,16 @@ def titulos_sections():
     for i, (assunto, pergunta, texto) in enumerate(LONGAS):
         if assunto:
             x = _sem_artigo_titulo(assunto)
-            pares.append(([pergunta, f"Escreva um texto longo sobre {assunto}.", f"Resuma o texto: {texto}"][i % 3],
-                          [x, f"Texto sobre {x[0].lower() + x[1:] if not x.split()[0][1:].isupper() else x}",
-                           f"Resumo: {x}"][i % 3]))
-    rotulo = {"idiomas": "Idiomas de {n}", "nasc": "Nascimento de {n}", "def": "{n}", "curso": "Estudos de {n}",
+            if i % 3 == 0:
+                pares.append((pergunta, _titulo("Explicação sobre " + assunto, "Sobre " + assunto, x)))
+            elif i % 3 == 1:
+                pares.append((f"Escreva um texto longo sobre {assunto}.", _titulo("Texto longo sobre " + assunto, x)))
+            else:
+                pares.append((f"Resuma o texto: {texto}", _titulo(f"Resumo: {x}")))
+    rotulo = {"idiomas": "Idiomas de {n}", "nasc": "Nascimento de {n}", "def": "Quem é {n}", "curso": "Estudos de {n}",
               "conjuge": "Casamento de {n}", "filhos": "Filhos de {n}", "premios": "Prêmios de {n}",
               "obras": "Obras de {n}", "instrumentos": "Instrumentos de {n}", "clubes": "Times de {n}",
-              "mora": "Onde mora {n}"}
+              "mora": "Moradia de {n}"}
     rng_t = random.Random(11)
     for _ in range(400):                                    # perguntas sobre um fato de alguém -> "Idiomas de X"
         pessoa = BIO.pessoa(rng_t)
@@ -2156,9 +2174,10 @@ def titulos_sections():
         pron = {"m": "ele", "f": "ela", "p": "eles"}[g]
         pares.append(([f"Quem foi {nome} e o que {pron} fez?", f"Por que {nome} é famoso?",
                        f"Em que século viveu {nome}?", f"Fale um pouco sobre a vida de {nome}."][i % 4],
-                      [nome, nome, f"Época de {nome}", f"Vida de {nome}"][i % 4]))
+                      _titulo([f"Vida e obra de {nome}", f"Fama de {nome}", f"Época de {nome}", f"Vida de {nome}"][i % 4],
+                              nome)))
     # O app só aceita títulos de até 6 palavras e 40 letras (Texto.limparTitulo).
-    pares = [(q, a) for q, a in pares if len(a) <= 40 and len(a.split()) <= 6]
+    pares = [(q, a) for q, a in pares if a and len(a) <= 40 and len(a.split()) <= 6]
     return [("Títulos de chat", [(PEDIDO_TITULO + q, a) for q, a in pares])]
 
 

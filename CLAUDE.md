@@ -98,6 +98,11 @@ quando o pedido usa o nome (`NAME_USE`: frase, poema, letras, escreva, use...), 
 | `hp50g/` | (06/11/2026) Projeto separado: **mini-LLM para a HP 50g** (~1,2M de parâmetros, int4/int8, diálogos curtos, C/HPGCC no ARM). `configs.py`, `modelo.py` (RMSNorm, RoPE, multi-query, SwiGLU/ReLU², QAT com STE), `preparar.py` (diálogos da Laika + SFT curto + frases simples, BPE de bytes 1024), `treino.py` (WSD, QAT na queda, retomada exata, destilação), `simulador.py` (ponto fixo só com inteiros, `hplm.bin`, `vocab.bin`, relatório), `hp50g.ipynb` e `teste_hp50g.py`. Ver `hp50g/LEIA-ME.md`. Não usa nada da Laika além dos dados. **16/11: Laika MoE** (variante `MoE`: 9,7M no total, 2,5M ativos, 8 especialistas top-1 + 1 compartilhado, roteador int8; `hplm.bin` versão 2 com os especialistas no fim; `vetores_teste.json` para conferir o C; perguntas normalizadas como no teclado da 50g; perda só nas respostas na queda; `denso_2.5M` de comparação; dados em `hp50g/dados_moe` com o tokenizador antigo). |
 | `windows/` | Scripts do pacote para Windows (`instalar.bat`, `conversar.bat`, `completar_texto.bat`, `instalar_indice.bat`, `rodar.py`, `LEIA-ME.txt`). Ver seção 6. |
 
+**Títulos de chat (26/12)**: o título diz o assunto **e** o que a pessoa quer, em 2 a 5 palavras ("Localização do
+Ceará", "Pedido de aumento"; cumprimento = "Saudação"). Além de `titulos_sections`, há 3.832 exemplos em
+`data/qa/titulos_novos.jsonl`. O `finetune.py` separa os títulos (e os `data/qa/titulos*.jsonl`): sem Contexto do RAG
+e sem histórico, como o app pede.
+
 ## 4. Formatos
 
 - Tokens especiais: `[PAD] [UNK] <|user|> <|assistant|> <|end|> <|endoftext|>`.
