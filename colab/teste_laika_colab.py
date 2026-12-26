@@ -174,6 +174,11 @@ elif cmd == "drivemount":
     print("Mounted at /content/drive", flush=True)
 elif cmd == "exec":
     codigo = open(opt("-f"), encoding="utf-8").read()
+    travou = os.path.join(ESTADO, "exec_travou")
+    if os.environ.get("FAKE_EXEC_TRAVA") and "<célula 2>" in codigo and not os.path.exists(travou):
+        open(travou, "w").close()  # 1ª vez: o CLI mostra o erro antes de mandar o código e não encerra
+        print("Traceback (most recent call last):\nRuntimeError: Connection was lost.", file=sys.stderr, flush=True)
+        time.sleep(600)
     limite = float(opt("--timeout", "30"))
     s = pedir(f"import os; os.makedirs({CONTENT!r}, exist_ok=True); os.chdir({CONTENT!r})")
     s.settimeout(3)  # como o CLI de verdade: se o kernel está ocupado, o preâmbulo estoura o tempo
@@ -553,6 +558,13 @@ class TesteDePontaAPonta(unittest.TestCase):
         self.assertIn("não conseguiu a GPU A100", c["output"]["title"])
         self.assertEqual([x["situacao"] for x in dados_da_verificacao(c)["celulas"]], ["parada", "parada"])
         self.assertNotIn("drivemount", self.eventos())
+
+    def test_exec_travado_tenta_de_novo(self):
+        inicio = time.monotonic()
+        codigo, saida = self.rodar("2", FAKE_EXEC_TRAVA="1", LAIKA_SILENCIO_SEG="2")
+        self.assertEqual(codigo, 0, saida)
+        self.assertIn("antes de a célula 2 começar; tentando de novo (2/3)", saida)
+        self.assertLess(time.monotonic() - inicio, 90)
 
     def test_tpu(self):
         codigo, saida = self.rodar("2", gpu="V6E1")
