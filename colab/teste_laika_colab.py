@@ -139,6 +139,13 @@ if cmd == "new":
               "account, open https://colab.research.google.com/ once in a browser to accept the Colab Terms of Service.",
               file=sys.stderr)
         sys.exit(1)
+    pedidos = os.path.join(ESTADO, "pedidos")
+    if os.environ.get("FAKE_VAGA_NA"):  # só há máquina livre a partir do pedido N
+        n = 1 + (int(open(pedidos).read()) if os.path.exists(pedidos) else 0)
+        open(pedidos, "w").write(str(n))
+        if n < int(os.environ["FAKE_VAGA_NA"]):
+            print("ColabRequestError: Failed to issue request: Service Unavailable", file=sys.stderr)
+            sys.exit(1)
     if os.environ.get("FAKE_503"):
         print("ColabRequestError: Failed to issue request POST https://colab.research.google.com/tun/m/assign"
               "?variant=GPU&accelerator=A100: Service Unavailable", file=sys.stderr)
@@ -256,6 +263,7 @@ def caderno_de_teste():
         celula('''
 # 1) PREPARAR: atalhos
 RAMO = "main"  #@param {type:"string"}
+ESPERAR_GPU = 0  #@param {type:"integer"}
 import os, subprocess
 CONTENT = os.environ["LAIKA_CONTENT"]
 def rodar(c):
@@ -583,6 +591,12 @@ class TesteDePontaAPonta(unittest.TestCase):
         codigo, saida = self.rodar("2", gpu="A100", FAKE_503="1")
         self.assertEqual(codigo, 1)
         self.assertIn("sem A100 livre agora", self.check()["output"]["title"])
+
+    def test_espera_a_gpu_ficar_livre(self):
+        codigo, saida = self.rodar("2", parametros='{"1": {"ESPERAR_GPU": 1}}', gpu="L4", FAKE_VAGA_NA="3",
+                                   LAIKA_ESPERA_VAGA_SEG="1")
+        self.assertEqual(codigo, 0, saida)
+        self.assertIn("pedindo de novo (tentativa 3", saida)
 
     def test_502_da_tpu(self):
         codigo, saida = self.rodar("2", gpu="V6E1", FAKE_502="1")
