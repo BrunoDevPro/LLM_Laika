@@ -51,6 +51,7 @@ WORKFLOW_SINAL = "sinal.yml"
 # Os testes encurtam as esperas (colab/teste_laika_colab.py).
 ESPERA_AUTORIZACAO = float(os.environ.get("LAIKA_ESPERA_AUTORIZACAO", 8 * 60))  # o drivemount desiste em 10 min
 ESPERA = float(os.environ.get("LAIKA_ESPERA_SEG", 30))  # entre consultas, quando a conexão com o Colab cai
+ESPERA_VAGA = float(os.environ.get("LAIKA_ESPERA_VAGA_SEG", 90))  # entre pedidos quando não há GPU livre
 # Silêncio depois de "Connection was lost" para dar o "colab exec" como travado (o CLI mostra o erro e não encerra).
 SILENCIO = float(os.environ.get("LAIKA_SILENCIO_SEG", 90))
 SONDA = float(os.environ.get("LAIKA_SONDA_SEG", 600))  # entre testes de "o kernel caiu?"
@@ -555,8 +556,19 @@ class Execucao:
         # As máquinas que já estavam ligadas antes do pedido: se ele der tempo esgotado e o Google ligar a máquina
         # mesmo assim, ela é a que aparecer de novo (e é desligada, para não gastar unidades à toa).
         self.antes = self.colab.sessoes()
-        inicio = time.monotonic()
-        codigo, saida = self.colab.rodar(args, self.mostrar, limite=15 * 60)
+        comeco, vez = time.monotonic(), 1
+        while True:
+            inicio = time.monotonic()
+            codigo, saida = self.colab.rodar(args, self.mostrar, limite=15 * 60)
+            sem_vaga = codigo != 0 and re.search(r"Service Unavailable|Bad Gateway|Gateway Timeout|\b50[234]\b",
+                                                 " ".join(saida))
+            esperado = (time.monotonic() - comeco) / 60
+            if not sem_vaga or time.monotonic() - comeco + ESPERA_VAGA > self.args.espera_min * 60:
+                break
+            vez += 1
+            self.anunciar(f"O Colab está sem {self.gpu} livre; pedindo de novo (tentativa {vez}, "
+                          f"{esperado:.0f} de {self.args.espera_min:.0f} min). Esperar não gasta unidades.", "ligando")
+            time.sleep(ESPERA_VAGA)
         if codigo != 0 or not any("READY" in l for l in saida):
             texto = " ".join(saida)
             # Tempo esgotado: o CLI desistiu (ReadTimeout) ou o limite de 15 min daqui o parou no meio do pedido.
@@ -572,7 +584,8 @@ class Execucao:
                 # O CLI 0.8.1 explica o 502: sem máquina livre ou, numa conta que nunca usou esse acelerador, os termos
                 # do Colab ainda não aceitos no navegador.
                 raise Falha(f"o Colab está sem {self.gpu} livre agora (erro {re.search(r'50[234]', texto).group() if re.search(r'50[234]', texto) else 'do servidor'}). "
-                            "Tente de novo mais tarde ou com outra GPU/TPU. Se for a primeira vez com esse acelerador, "
+                            + (f"Pedi {vez} vezes em {esperado:.0f} minutos. " if vez > 1 else "")
+                            + "Tente de novo mais tarde ou com outra GPU/TPU. Se for a primeira vez com esse acelerador, "
                             "abra o Colab no navegador e conecte nele uma vez.")
             if "Allocation refused" in texto or "precondition" in texto:
                 raise Falha("o Colab recusou a máquina agora (limite de uso ou de sessões abertas). "
@@ -861,6 +874,20 @@ def sem_dados_pessoais(url):
         return limpar(url)
 
 
+def minutos_de_espera(escolhidas, parametros):
+    """O campo ESPERAR_GPU da célula 1: por quantos minutos insistir quando não há GPU livre (no máximo 180)."""
+    for celula, _ in escolhidas:
+        if celula.numero == 1:
+            p = next((p for p in celula.parametros if p.nome == "ESPERAR_GPU"), None)
+            if p:
+                valor = (parametros.get("1") or {}).get("ESPERAR_GPU", p.padrao)
+                try:
+                    return min(180.0, max(0.0, float(valor)))
+                except (TypeError, ValueError):
+                    return float(p.padrao or 0)
+    return 0.0
+
+
 def principal(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("comando", choices=["celulas", "rodar", "desligar"])
@@ -897,6 +924,7 @@ def principal(argv=None):
         g.iniciar(estado)
         g.terminar(estado, "failure")
         return 2
+    args.espera_min = minutos_de_espera(escolhidas, parametros)
     log("Células: " + ", ".join(f"{c.numero}) {c.nome}" for c, _ in escolhidas))
     # O GitHub manda SIGINT e depois SIGTERM ao cancelar: os dois desligam o Colab antes de sair.
     signal.signal(signal.SIGTERM, cancelar)
