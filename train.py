@@ -530,7 +530,8 @@ ddp = None
 rodar_modelo = avaliar_perda
 if distribuido:
     ddp = rodar_modelo = torch.nn.parallel.DistributedDataParallel(
-        avaliar_perda, device_ids=[LOCAL] if use_cuda else None)
+        avaliar_perda, device_ids=[LOCAL] if use_cuda else None,
+        gradient_as_bucket_view=True)  # sem uma segunda cópia dos gradientes (2 GB num modelo de 500M)
 if args.compile and use_cuda:
     rodar_modelo = torch.compile(rodar_modelo)
 
@@ -582,7 +583,9 @@ def lr_at(step):
 # ---------- De onde começar ----------
 start_step, best_val, evals_without_gain, retomado = 0, float("inf"), 0, False
 if args.resume and last_path.exists():
-    last = torch.load(last_path, map_location=acelerador.map_location(device), weights_only=False)
+    # No processador: o arquivo (pesos + otimizador, ~6 GB num modelo de 500M) não cabe junto com o modelo numa T4;
+    # o load_state_dict abaixo copia cada parte para o acelerador.
+    last = torch.load(last_path, map_location="cpu", weights_only=False)
     if not mesma_arquitetura(last["config"]):
         raise SystemExit(f"O treino interrompido no Drive é do {descrever(last['config'])}. Para trocar de "
                          f"preset ({args.preset}), use MODO = \"do_zero\".")
@@ -600,7 +603,9 @@ if args.resume and last_path.exists():
     if last["step"] < cfg["max_steps"]:
         model.load_state_dict(last["model"])
         optimizer.load_state_dict(last["optimizer"])
-        scaler.load_state_dict(last["scaler"])
+        # Vazio = salvo em bf16 (TPU, A100), que não usa o GradScaler: na T4 (fp16) ele começa do padrão.
+        if last["scaler"]:
+            scaler.load_state_dict(last["scaler"])
         start_step, best_val, evals_without_gain = last["step"], last["best_val"], last["evals_without_gain"]
         torch.set_rng_state(last["rng_torch"].cpu())
         np.random.set_state(last["rng_numpy"])

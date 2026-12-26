@@ -23,6 +23,20 @@ Os notebooks ficam em `kaggle/`: **`dados.ipynb`** (baixa e tokeniza, sem aceler
 5. **Continuar**: adicione **este notebook** também como Input (o Output da versão anterior), `MODO = "continuar"`,
    Save & Run All. Repita até terminar (12.400 passos ≈ 6,5 bilhões de tokens).
 
+## Cota da TPU acabou? Continuar nas 2× T4
+
+É o mesmo notebook de treino: adicione os **Dados** e a **versão anterior** como Input, escolha **GPU T4 x2** e
+`MODO = "continuar"`. O ponto de retomada serve nas duas máquinas, e dá para voltar à TPU depois. Nas T4 o micro-lote
+cai para 2 e a sessão dura 11 h. Estimativa (não medida): ~5 mil tokens/s nas duas juntas, ou ~0,2 bilhão por sessão
+de 11 h; as ~30–45 h semanais de GPU rendem ~0,5 a 0,8 bilhão dos 6,5 (8 a 12%).
+
+## Fine-tuning
+
+`kaggle/finetune.ipynb`: Input = o notebook de treino, **GPU T4 x2** (usa uma), Save & Run All. Baixa a Wikipédia e
+o SFT, monta o índice e treina por até `HORAS` (o modelo é validado e salvo ao atingir). Sai em
+`laika_chat/finetuned.pt`. Numa T4 só, um 500M vê relativamente poucos dados: os padrões são menores que os do Colab
+(SFT 50 mil, 20 mil perguntas da Wikipédia, sem conhecimento, 1 época). **Não testado numa GPU de verdade.**
+
 ## Andamento
 
 **Versions → (a versão rodando) → Logs**: `step N | train loss ... | ... tokens/s` a cada 100 passos e
@@ -32,7 +46,7 @@ Os notebooks ficam em `kaggle/`: **`dados.ipynb`** (baixa e tokeniza, sem aceler
 
 O Output de cada versão fica no Kaggle (`laika_500m/`: `pretrain_best.pt` ~2 GB, `pretrain_last.pt` ~6 GB com o
 otimizador, `tokenizer.json`). Para o Drive: abra a versão → **Output** → baixe os arquivos e envie ao Drive (o
-Kaggle não grava direto no Drive). Para o fine-tuning, basta outro notebook com este Output como Input.
+Kaggle não grava direto no Drive). Para o fine-tuning, veja acima.
 
 ## Como funciona (código)
 

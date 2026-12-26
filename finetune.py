@@ -89,6 +89,9 @@ parser.add_argument("--identity-share", type=float, default=0.005,
                     help="fração mínima de exemplos de identidade por época (com o SFT e o conhecimento, o peso extra "
                          "sozinho deixava a identidade em ~0,1%%, e o modelo respondia como os personagens do SFT)")
 parser.add_argument("--out", default="checkpoints")
+parser.add_argument("--horas", type=float, default=0,
+                    help="limite de tempo do treino (0 = sem limite): a taxa de aprendizado cai até o fim dele, e o "
+                         "modelo é validado e salvo ao atingi-lo (ex.: no Kaggle, que para a sessão em 12 h)")
 parser.add_argument("--epochs", type=int, default=2, help="era 4; com muito mais exemplos, 2 bastam")
 parser.add_argument("--max-qa-repeat", type=int, default=2, help="máximo de vezes que cada exemplo escrito à mão aparece por época")
 parser.add_argument("--max-text-mb", type=float, default=40,
@@ -651,13 +654,17 @@ def make_batch(items):
     return torch.tensor(xs, device=device), torch.tensor(ys, device=device)
 
 
-# bf16 na TPU e na A100/L4 (metade da memória; o de 100M não caberia em float32 com o lote inteiro). Na T4, float32.
-amp = acelerador.usa_bf16(device)
+# bf16 na TPU e na A100/L4 (metade da memória; o de 100M não caberia em float32 com o lote inteiro). Na T4, fp16 com
+# GradScaler (em float32, um modelo de 500M não caberia nos 16 GB).
+amp = device != "cpu"
+bf16 = acelerador.usa_bf16(device)
+amp_dtype = torch.bfloat16 if bf16 else torch.float16
+scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda" and not bf16)
 
 
 def batch_loss(items):
     x, y = make_batch(items)
-    with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=amp):
+    with torch.autocast(device_type=device, dtype=amp_dtype, enabled=amp):
         logits = model(x)
     return F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), ignore_index=-100)
 
@@ -740,6 +747,8 @@ def lr_at(step):
     if step < warmup:
         return lr * (step + 1) / warmup
     progress = (step - warmup) / max(1, total_steps - warmup)
+    if args.horas:  # com limite de tempo, a taxa chega ao mínimo até ele, mesmo que a época não termine
+        progress = max(progress, (time.time() - inicio_treino) / (args.horas * 3600))
     return lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0))))
 
 
@@ -759,6 +768,7 @@ if best_path.exists() and not args.no_backup:
     print(f"Backup do finetuned.pt anterior: {backups / f'finetuned_{quando}.pt'}")
 model.train()
 
+inicio_treino, acabou_o_tempo = time.time(), False
 for epoch in range(1, args.epochs + 1):
     lotes = primeiros_lotes if epoch == 1 else epoch_batches()
     running, recente, n_recente, feitos_tokens = 0.0, 0.0, 0, 0
@@ -768,9 +778,11 @@ for epoch in range(1, args.epochs + 1):
             group["lr"] = lr_at(step)
         loss = batch_loss(lote + replay_items(n_replay))
         optimizer.zero_grad(set_to_none=True)
-        loss.backward()
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
+        scaler.step(optimizer)
+        scaler.update()
         valor = loss.item()
         running += valor
         recente += valor
@@ -778,12 +790,17 @@ for epoch in range(1, args.epochs + 1):
         feitos_tokens += sum(len(inp) for inp, _ in lote)
         step += 1
         agora = time.time()
-        if agora - ultimo_aviso >= 120 or k == len(lotes):
+        acabou_o_tempo = bool(args.horas) and agora - inicio_treino > args.horas * 3600
+        if agora - ultimo_aviso >= 120 or k == len(lotes) or acabou_o_tempo:
             vel = feitos_tokens / max(1e-6, agora - inicio)
             falta = (len(lotes) - k) * (agora - inicio) / k
             print(f"  época {epoch}: {k}/{len(lotes)} lotes | loss {recente / n_recente:.4f} | "
                   f"{vel / 1000:.0f} mil tokens/s | faltam ~{falta / 60:.0f} min", flush=True)
             ultimo_aviso, recente, n_recente = agora, 0.0, 0
+        if acabou_o_tempo:
+            print(f"Limite de {args.horas:g} h: parado em {k} de {len(lotes)} lotes da época {epoch}; "
+                  "validando e salvando.", flush=True)
+            break
 
     syn_v, qa_v = validate(syn_val), validate(qa_val)
     know_v, sft_v, conv_v = validate(know_val), validate(sft_val), validate(conv_val)
@@ -799,11 +816,13 @@ for epoch in range(1, args.epochs + 1):
                            "finetuned": True, **meta}, best_path, device)
     else:
         bad_epochs += 1
-    print(f"\népoca {epoch} | treino {running / len(lotes):.4f} | val livros {syn_v:.4f} | "
+    print(f"\népoca {epoch} | treino {running / k:.4f} | val livros {syn_v:.4f} | "
           f"val pergeresp {qa_v:.4f}" + (f" | val conhecimento {know_v:.4f}" if know_val else "")
           + (f" | val SFT {sft_v:.4f}" if sft_val else "") + (f" | val conversa {conv_v:.4f}" if conv_val else "")
           + note, flush=True)
     show_samples()
+    if acabou_o_tempo:
+        break
     if bad_epochs >= args.patience:
         print("Early stopping.")
         break
