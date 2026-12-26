@@ -40,7 +40,9 @@ def usa_bf16(device):
     """bf16 na TPU e nas GPUs que o suportam (A100, L4, H100); a T4 fica no fp16 com GradScaler."""
     if device == "tpu":
         return True
-    return device == "cuda" and torch.cuda.is_bf16_supported()
+    # is_bf16_supported() responde True na T4 nas versões novas do PyTorch, mas ali o bf16 é imitado por software
+    # (~4x mais lento): só vale a partir das GPUs que fazem a conta no chip (Ampere, capacidade 8.0).
+    return device == "cuda" and torch.cuda.get_device_capability()[0] >= 8
 
 
 def nome(device):
