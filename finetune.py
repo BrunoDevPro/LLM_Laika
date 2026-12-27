@@ -92,6 +92,9 @@ parser.add_argument("--out", default="checkpoints")
 parser.add_argument("--horas", type=float, default=0,
                     help="limite de tempo do treino (0 = sem limite): a taxa de aprendizado cai até o fim dele, e o "
                          "modelo é validado e salvo ao atingi-lo (ex.: no Kaggle, que para a sessão em 12 h)")
+parser.add_argument("--ponto-cada", type=float, default=15,
+                    help="de quantos em quantos minutos gravar o ponto de retomada (finetuned_last.pt); se o treino "
+                         "cair, rodar de novo com as mesmas opções continua dele. 0 = não gravar")
 parser.add_argument("--epochs", type=int, default=2, help="era 4; com muito mais exemplos, 2 bastam")
 parser.add_argument("--max-qa-repeat", type=int, default=2, help="máximo de vezes que cada exemplo escrito à mão aparece por época")
 parser.add_argument("--max-text-mb", type=float, default=40,
@@ -524,7 +527,8 @@ resumo_set = set(resumo_texts)
 qa_texts = [t for t in qa_texts if t not in resumo_set]
 qa_data, qa_long = encode_chat(qa_texts, identity_texts)
 resumo_data, _ = encode_chat(resumo_texts)
-id_data, _ = encode_chat(list(identity_texts))
+# Em ordem: a de um conjunto muda a cada execução, e o ponto de retomada precisa dos mesmos lotes.
+id_data, _ = encode_chat(sorted(identity_texts))
 syn_data, _ = encode_chat(syn_texts)
 know_data, _ = encode_chat(know_texts)
 sft_data, sft_long = encode_chat(sft_texts)
@@ -752,13 +756,55 @@ def lr_at(step):
     return lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0))))
 
 
-print("\nAntes do fine-tuning:")
-show_samples()
 
 best_val, bad_epochs, step = float("inf"), 0, 0
 best_path = out_dir / "finetuned.pt"
+
+# ---------- Ponto de retomada ----------
+# Se a sessão cair (limite de 6 h, máquina desligada), rodar de novo com as mesmas opções continua daqui. A
+# assinatura impede misturar treinos: outro pré-treino ou outras opções começam do zero.
+last_path = out_dir / "finetuned_last.pt"
+NAO_MUDAM_O_TREINO = {"sem_amostras", "no_backup", "ponto_cada"}
+assinatura = json.dumps({"opcoes": {k: v for k, v in sorted(vars(args).items()) if k not in NAO_MUDAM_O_TREINO},
+                         "pretreino": [ckpt["step"], ckpt["val_loss"], n_params]}, sort_keys=True)
+retomada = None
+if last_path.exists():
+    retomada = torch.load(last_path, map_location="cpu", weights_only=False)
+    if retomada["assinatura"] != assinatura:
+        print("Há um ponto de retomada de um treino com outras opções (ou outro pré-treino): começando do zero.")
+        retomada = None
+ponto_epoca, ponto_k, ponto_running, ponto_tempo = 1, 0, 0.0, 0.0
+if retomada:
+    model.load_state_dict(retomada["model"])
+    optimizer.load_state_dict(retomada["optimizer"])
+    if retomada["scaler"]:
+        scaler.load_state_dict(retomada["scaler"])
+    ponto_epoca, ponto_k, step = retomada["epoch"], retomada["k"], retomada["step"]
+    ponto_running, ponto_tempo = retomada["running"], retomada["tempo"]
+    best_val, bad_epochs = retomada["best_val"], retomada["bad_epochs"]
+    if retomada["total_steps"] != total_steps:
+        print(f"Aviso: os dados mudaram desde o ponto de retomada ({retomada['total_steps']} lotes antes, "
+              f"{total_steps} agora); continuando assim mesmo.")
+    print(f"Retomando o fine-tuning: época {ponto_epoca}, {ponto_k} lotes já feitos.", flush=True)
+else:
+    print("\nAntes do fine-tuning:")
+    show_samples()
+
+
+def salvar_ponto(epoch, k, running, estado_lotes):
+    if args.ponto_cada <= 0:
+        return
+    tmp = last_path.with_suffix(".tmp")
+    acelerador.salvar({"assinatura": assinatura, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                       "scaler": scaler.state_dict(), "epoch": epoch, "k": k, "step": step, "running": running,
+                       "tempo": time.time() - inicio_treino, "best_val": best_val, "bad_epochs": bad_epochs,
+                       "total_steps": total_steps, "lotes": estado_lotes, "rng_python": random.getstate(),
+                       "rng_torch": torch.get_rng_state(),
+                       "rng_cuda": torch.cuda.get_rng_state() if device == "cuda" else None}, tmp, device)
+    os.replace(tmp, last_path)
+
 # O finetuned.pt é sobrescrito a cada melhora: antes, guarda o anterior em checkpoints/backups/ (os 3 últimos).
-if best_path.exists() and not args.no_backup:
+if best_path.exists() and not args.no_backup and not retomada:
     backups = out_dir / "backups"
     backups.mkdir(exist_ok=True)
     quando = time.strftime("%Y-%m-%d_%H%M", time.localtime(best_path.stat().st_mtime))
@@ -768,12 +814,28 @@ if best_path.exists() and not args.no_backup:
     print(f"Backup do finetuned.pt anterior: {backups / f'finetuned_{quando}.pt'}")
 model.train()
 
-inicio_treino, acabou_o_tempo = time.time(), False
-for epoch in range(1, args.epochs + 1):
-    lotes = primeiros_lotes if epoch == 1 else epoch_batches()
-    running, recente, n_recente, feitos_tokens = 0.0, 0.0, 0, 0
+inicio_treino, acabou_o_tempo = time.time() - ponto_tempo, False
+ultimo_ponto = time.time()
+for epoch in range(ponto_epoca, args.epochs + 1):
+    retomando = retomada is not None and epoch == ponto_epoca
+    # O estado do sorteio antes de montar os lotes da época: é o que permite remontá-los na retomada.
+    estado_lotes = retomada["lotes"] if retomando and retomada["lotes"] else random.getstate()
+    if epoch == 1:
+        lotes = primeiros_lotes
+    else:
+        random.setstate(estado_lotes)
+        lotes = epoch_batches()
+    running, recente, n_recente, feitos_tokens, pular = 0.0, 0.0, 0, 0, 0
+    if retomando:
+        running, pular = ponto_running, min(ponto_k, len(lotes))
+        random.setstate(retomada["rng_python"])
+        torch.set_rng_state(retomada["rng_torch"])
+        if device == "cuda" and retomada["rng_cuda"] is not None:
+            torch.cuda.set_rng_state(retomada["rng_cuda"])
+        retomada = None
+    k = pular
     inicio = ultimo_aviso = time.time()
-    for k, lote in enumerate(lotes, 1):
+    for k, lote in enumerate(lotes[pular:], pular + 1):
         for group in optimizer.param_groups:
             group["lr"] = lr_at(step)
         loss = batch_loss(lote + replay_items(n_replay))
@@ -793,7 +855,7 @@ for epoch in range(1, args.epochs + 1):
         acabou_o_tempo = bool(args.horas) and agora - inicio_treino > args.horas * 3600
         if agora - ultimo_aviso >= 120 or k == len(lotes) or acabou_o_tempo:
             vel = feitos_tokens / max(1e-6, agora - inicio)
-            falta = (len(lotes) - k) * (agora - inicio) / k
+            falta = (len(lotes) - k) * (agora - inicio) / (k - pular)
             print(f"  época {epoch}: {k}/{len(lotes)} lotes | loss {recente / n_recente:.4f} | "
                   f"{vel / 1000:.0f} mil tokens/s | faltam ~{falta / 60:.0f} min", flush=True)
             ultimo_aviso, recente, n_recente = agora, 0.0, 0
@@ -801,6 +863,9 @@ for epoch in range(1, args.epochs + 1):
             print(f"Limite de {args.horas:g} h: parado em {k} de {len(lotes)} lotes da época {epoch}; "
                   "validando e salvando.", flush=True)
             break
+        if agora - ultimo_ponto >= args.ponto_cada * 60:
+            salvar_ponto(epoch, k, running, estado_lotes)
+            ultimo_ponto = time.time()
 
     syn_v, qa_v = validate(syn_val), validate(qa_val)
     know_v, sft_v, conv_v = validate(know_val), validate(sft_val), validate(conv_val)
@@ -816,7 +881,7 @@ for epoch in range(1, args.epochs + 1):
                            "finetuned": True, **meta}, best_path, device)
     else:
         bad_epochs += 1
-    print(f"\népoca {epoch} | treino {running / k:.4f} | val livros {syn_v:.4f} | "
+    print(f"\népoca {epoch} | treino {running / max(1, k):.4f} | val livros {syn_v:.4f} | "
           f"val pergeresp {qa_v:.4f}" + (f" | val conhecimento {know_v:.4f}" if know_val else "")
           + (f" | val SFT {sft_v:.4f}" if sft_val else "") + (f" | val conversa {conv_v:.4f}" if conv_val else "")
           + note, flush=True)
@@ -826,7 +891,13 @@ for epoch in range(1, args.epochs + 1):
     if bad_epochs >= args.patience:
         print("Early stopping.")
         break
+    if epoch < args.epochs:  # a época terminou: a retomada começa na próxima
+        salvar_ponto(epoch + 1, 0, 0.0, random.getstate())
+        ultimo_ponto = time.time()
 
+# Terminou: o ponto de retomada não serve mais (e ocupa 3 vezes o tamanho do modelo).
+last_path.unlink(missing_ok=True)
+last_path.with_suffix(".tmp").unlink(missing_ok=True)
 print("=" * 40)
 print(f"Fine-tuning concluído. Melhor val: {best_val:.4f} -> {best_path}")
 print("Se ainda repetir o pergeresp: rode de novo com mais sintéticos (--synthetic 20000) ou --lr menor.")
