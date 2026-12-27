@@ -162,6 +162,9 @@ elif cmd == "reiniciar-kernel":  # só do teste: o kernel morre e o Colab sobe o
     novo_kernel()
 elif cmd == "drivemount":
     registrar("drivemount")
+    # Como o CLI de verdade monta o código a partir do caminho: tem de ser Python válido e com 10 min de limite.
+    chamada = compile(f"drive.mount('{args[-1]}')", "drivemount", "eval", 0x400).body
+    assert chamada.args[0].value == "/content/drive" and chamada.keywords[0].value.value == 600000, args
     print(f"[colab] Mounting Google Drive to '/content/drive' on {sessao}...", flush=True)
     queda = os.path.join(ESTADO, "drive_caiu")
     if os.environ.get("FAKE_DRIVE_CAI") and not os.path.exists(queda):  # 1ª vez: o CLI perde a conexão
