@@ -66,7 +66,9 @@ parser.add_argument("--wiki-qa", type=int, default=3000, help="máximo de pergun
 parser.add_argument("--wiki-dir", default="data/wiki")
 parser.add_argument("--wiki-leitura", type=int, default=20000,
                     help="perguntas com Contexto tiradas dos trechos da Wikipédia (\"Onde X nasceu?\"...)")
-parser.add_argument("--wiki-mb", type=float, default=40, help="MB de artigos lidos para essas perguntas")
+parser.add_argument("--wiki-mb", type=float, default=40,
+                    help="MB de artigos lidos para essas perguntas, no mínimo; aumenta sozinho para dar as de "
+                         "--wiki-leitura")
 parser.add_argument("--history-share", type=float, default=None,
                     help="fração dos exemplos que ganham trocas anteriores sem relação (memória de IA); padrão: 0,3 "
                          "(1 a 4 trocas) e, com janela >= 1024, 0,45 (1 a 6 trocas), porque aí o chat põe o "
@@ -247,8 +249,10 @@ if Path(args.qa_auto).exists():
 wiki_files = sorted(Path(args.wiki_dir).glob("*.txt"))
 random.shuffle(wiki_files)
 passages, size = [], 0
+# Cada MB de artigos rende ~730 perguntas: com 40 MB fixos, pedir 40 mil dava só ~29 mil. 1,6 MB por mil dá folga.
+wiki_mb = max(args.wiki_mb, args.wiki_leitura * 1.6 / 1000)
 for f in wiki_files:
-    if size >= args.wiki_mb * 1e6:
+    if size >= wiki_mb * 1e6:
         break
     passages += list(wiki_passages(f.read_text(encoding="utf-8")))
     size += f.stat().st_size
