@@ -107,7 +107,8 @@ public final class Laika {
             String nota = memoria.contextoPara(busca);
             if (!nota.isEmpty()) partes.add(nota);
         }
-        List<IndiceRag.Trecho> achados = rag != null && Texto.querRag(busca)
+        List<IndiceRag.Trecho> achados = rag != null && Texto.querRag(busca,
+                historico != null && !historico.isEmpty() ? historico.get(historico.size() - 1)[1] : null)
                 ? rag.contextos(busca, maxTrechos > 0 ? Math.min(maxTrechos, Texto.trechosRag(bloco))
                 : Texto.trechosRag(bloco)) : new ArrayList<>();
         if (!achados.isEmpty()) {

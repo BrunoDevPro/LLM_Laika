@@ -145,6 +145,11 @@ public final class Armazem {
         if (!new File(atualDir, "versao.json").exists()) criarDeFabrica();
     }
 
+    /** Os grupos e a ordem da lista de modelos. */
+    public Grupos grupos() {
+        return new Grupos(new File(raiz, "grupos.json"));
+    }
+
     // ---------- versão de fábrica ----------
 
     private void criarDeFabrica() throws IOException {

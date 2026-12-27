@@ -78,7 +78,7 @@ def build_prompt(question, tokenizer, block_size, rag=None, memory=None, max_new
         note = memory.context_for(busca)
         if note:
             context_parts.append(note)
-    hits = rag.contexts(busca, rag_chunks(block_size)) if rag is not None and wants_rag(busca) else []
+    hits = rag.contexts(busca, rag_chunks(block_size)) if rag is not None and wants_rag(busca, history[-1][1] if history else None) else []
     if hits:
         context_parts += [h["text"] for h in hits]
         source = hits[0]["title"]

@@ -765,7 +765,26 @@ def direct_math(question):
     return f"{_numero(a)} {op} {_numero(b)} = {_numero(r)}."
 
 
-def wants_rag(question):
+# Definições e perguntas de fato ("O que é saudade?", "Onde fica...") continuam indo para o RAG.
+_PERGUNTA_DE_FATO = re.compile(r"^(?:o que (?:e|sao|significa)|quem (?:e|foi|sao|foram)|qual (?:e|foi)|onde|quando|"
+                               r"quant[oa]s?)\b")
+
+
+def about_previous(question, previous_answer):
+    """Pergunta sobre o que a própria Laika acabou de dizer ("Estou com saudade." -> "Está com saudades de
+    quem?"): o assunto não está na Wikipédia. Só perguntas curtas, sem nome próprio, que não peçam uma definição
+    e cujas palavras já estavam todas na resposta anterior. Igual ao Texto.sobreAResposta."""
+    from rag import _stem  # o rag importa este módulo
+    if not previous_answer or len(question.split()) > 8 or question_name(question):
+        return False
+    if _PERGUNTA_DE_FATO.match(" ".join(word_tokens(question))):
+        return False
+    words = content_words(question)
+    said = {_stem(w) for w in content_words(previous_answer)}
+    return 0 < len(words) <= 2 and all(_stem(w) in said for w in words)
+
+
+def wants_rag(question, previous_answer=None):
     """Decide se vale procurar contexto nos textos para esta pergunta.
 
     Não usa RAG para conversa e perguntas sobre a Laika ou o usuário (pronomes pessoais),
@@ -779,6 +798,8 @@ def wants_rag(question):
     topic = request_topic(question)
     if topic is not None:
         return not personal_words(topic)
+    if about_previous(question, previous_answer):
+        return False
     first_words = [w.lower().strip(",.!?:;") for w in question.strip().split()[:2]]
     if first_words and first_words[0] == "me":  # "Me conte...", "Me dê..."
         first_words = first_words[1:]
