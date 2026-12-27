@@ -75,12 +75,13 @@ def para_cpu(obj):
     return obj
 
 
-def abrir_retomada(caminho, limite=3e9):
-    """torch.load de um ponto de retomada no processador. Os grandes (o de 500M tem ~6 GB, mais que a folga de RAM da
-    máquina da T4) são copiados para o disco local e lidos aos poucos (mmap), sem ocupar a memória inteira."""
+def abrir_retomada(caminho):
+    """torch.load de um ponto de retomada no processador, lendo aos poucos (mmap): o de 500M tem ~6 GB, mais que a folga
+    de RAM da máquina da T4. No Google Drive, um arquivo grande é antes copiado para o disco local; fora dele (Kaggle,
+    PC) é lido do próprio lugar, porque os 8 processos da TPU fariam 8 cópias (~48 GB) e o disco não aguentaria."""
     caminho = str(caminho)
-    if os.path.getsize(caminho) < limite:
-        return torch.load(caminho, map_location="cpu", weights_only=False)
+    if not (os.path.realpath(caminho).startswith("/content/drive") and os.path.getsize(caminho) >= 3e9):
+        return torch.load(caminho, map_location="cpu", weights_only=False, mmap=True)
     with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as t:
         local = t.name
     try:
@@ -88,6 +89,15 @@ def abrir_retomada(caminho, limite=3e9):
         return torch.load(local, map_location="cpu", weights_only=False, mmap=True)
     finally:
         os.unlink(local)  # no Linux, o mapeamento continua válido depois de apagar
+
+
+def carregar_otimizador(optimizer, estado):
+    """optimizer.load_state_dict mantendo o jeito de atualizar desta máquina. O estado salvo traz as opções de quando
+    foi gravado e elas substituiriam as atuais: um ponto de GPU (fused=True) continuado na TPU tentaria o AdamW
+    fundido, que lá não existe."""
+    grupos = [dict(salvo, fused=atual.get("fused"), foreach=atual.get("foreach"))
+              for salvo, atual in zip(estado["param_groups"], optimizer.param_groups, strict=True)]
+    optimizer.load_state_dict({**estado, "param_groups": grupos})
 
 
 def salvar(obj, caminho, device):

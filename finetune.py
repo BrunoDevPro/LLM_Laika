@@ -30,7 +30,6 @@ pré-treino nunca é sobrescrito: dá para repetir só este script à vontade.
 """
 
 import argparse
-import copy
 import gc
 import json
 import math
@@ -159,12 +158,13 @@ for falta in ("tokenizer.json", "pretrain_best.pt"):
         raise SystemExit(f"Falta {out_dir / falta}: rode o pré-treino (célula 3) antes. No Colab, um PROJETO novo "
                          "começa com a pasta vazia; para só dar um nome ao modelo, deixe PROJETO vazio e use NOME.")
 tokenizer = Tokenizer.from_file(str(out_dir / "tokenizer.json"))
-ckpt = torch.load(out_dir / "pretrain_best.pt", map_location=acelerador.map_location(device))
+# No processador: na GPU, o checkpoint ficaria ocupando memória o treino inteiro (2 GB num modelo de 500M).
+ckpt = torch.load(out_dir / "pretrain_best.pt", map_location="cpu")
 cfg = ckpt["config"]
 block = cfg["block_size"]
 
 model = build_model(cfg, dropout=args.dropout).to(device)
-model.load_state_dict(ckpt["model"])
+model.load_state_dict(ckpt.pop("model"))
 n_params = sum(p.numel() for p in model.parameters())
 model.recalcular = n_params > RECALCULAR_ACIMA
 if model.recalcular:
@@ -772,7 +772,11 @@ def show_samples():
     model.eval()
     # Na TPU, a geração token a token muda o formato a cada passo (seria compilada de novo a cada token): as
     # respostas de teste saem de uma cópia do modelo no processador.
-    m, dev = (copy.deepcopy(model).cpu().float(), "cpu") if device == "tpu" else (model, device)
+    m, dev = model, device
+    if device == "tpu":  # um modelo novo com os pesos trazidos (copiar os tensores da TPU direto não é garantido)
+        m, dev = build_model(cfg, dropout=0.0), "cpu"
+        m.load_state_dict(acelerador.para_cpu(model.state_dict()))
+        m.eval()
     for question in SAMPLE_PROMPTS:
         prompt, source = build_prompt(question, tokenizer, block, rag, None, max_new_tokens=60)
         answer = generate(m, tokenizer, prompt, dev, max_new_tokens=60, avoid_copy=wants_summary(question))
@@ -844,7 +848,7 @@ if last_path.exists():
 ponto_epoca, ponto_k, ponto_running, ponto_tempo = 1, 0, 0.0, 0.0
 if retomada:
     model.load_state_dict(retomada["model"])
-    optimizer.load_state_dict(retomada["optimizer"])
+    acelerador.carregar_otimizador(optimizer, retomada["optimizer"])
     if retomada["scaler"]:
         scaler.load_state_dict(retomada["scaler"])
     ponto_epoca, ponto_k, step = retomada["epoch"], retomada["k"], retomada["step"]

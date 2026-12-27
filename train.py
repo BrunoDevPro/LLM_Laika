@@ -617,7 +617,7 @@ if args.resume and last_path.exists():
             cfg[k] = salvo[k]
     if last["step"] < cfg["max_steps"]:
         model.load_state_dict(last["model"])
-        optimizer.load_state_dict(last["optimizer"])
+        acelerador.carregar_otimizador(optimizer, last["optimizer"])
         # Vazio = salvo em bf16 (TPU, A100), que não usa o GradScaler: na T4 (fp16) ele começa do padrão.
         if last["scaler"]:
             scaler.load_state_dict(last["scaler"])
