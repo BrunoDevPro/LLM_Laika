@@ -414,6 +414,15 @@ if args.micro_lote and device != "cpu" and not (str(args.micro_lote).lower() == 
         alvo -= 1
     cfg["batch_size"], cfg["accum"], perda_pedacos = alvo, tokens_lote // alvo, True
     print(f"Micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
+if device == "tpu":
+    # Na TPU a perda também é calculada em pedaços: os logits do lote inteiro (16 × 2048 × 24 mil = 2,9 GB) somados ao
+    # resto estouravam os 32 GB da v6e. Num acelerador só, e sem um micro-lote numérico pedido, metade do lote com o
+    # dobro da acumulação (os mesmos tokens por passo).
+    perda_pedacos = True
+    if not distribuido and not str(args.micro_lote or "").isdigit() and cfg["batch_size"] > 1:
+        cfg["batch_size"] //= 2
+        cfg["accum"] = tokens_lote // cfg["batch_size"]
+        print(f"TPU: micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
 if distribuido:
     # A acumulação do preset é para um acelerador só: dividida entre os processos, os tokens por passo não mudam.
     if cfg["accum"] % MUNDO:
@@ -519,7 +528,8 @@ class ComPerda(torch.nn.Module):
         for i in range(0, h.size(0), pedaco):
             total = total + torch.utils.checkpoint.checkpoint(
                 lambda hh, yy: F.cross_entropy(self.m.head(hh).float(), yy, reduction="sum"),
-                h[i:i + pedaco], alvos[i:i + pedaco], use_reentrant=False)
+                h[i:i + pedaco], alvos[i:i + pedaco], use_reentrant=False,
+                preserve_rng_state=False)  # não há sorteio na saída (e a TPU pode não informar o estado do sorteio)
         return total / alvos.numel()
 
 
