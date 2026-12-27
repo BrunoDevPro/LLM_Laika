@@ -41,6 +41,10 @@ import shutil
 import time
 from pathlib import Path
 
+# Os lotes têm formatos variados: sem isto o PyTorch fragmenta a memória da GPU e falta espaço com folga sobrando.
+# Precisa vir antes do torch ser usado.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -677,6 +681,50 @@ def batch_loss(items):
     return F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), ignore_index=-100)
 
 
+def partes_que_cabem(items, fazer):
+    """Chama fazer(lote); se faltar memória na GPU, divide o lote em dois e tenta cada metade. Sem isto, um lote
+    grande demais derrubava o treino, e a retomada (que repete os mesmos lotes) cairia sempre no mesmo ponto."""
+    try:
+        fazer(items)
+        return
+    except torch.cuda.OutOfMemoryError:
+        if len(items) < 2:
+            raise
+    # Fora do except: enquanto a exceção existe, os tensores dela continuam ocupando a memória.
+    print(f"  faltou memória num lote de {len(items)} exemplos: fazendo em duas partes", flush=True)
+    torch.cuda.empty_cache()
+    partes_que_cabem(items[:len(items) // 2], fazer)
+    partes_que_cabem(items[len(items) // 2:], fazer)
+
+
+def rotulos(items):
+    return sum(t != -100 for _, lab in items for t in lab)
+
+
+def passo_do_lote(items):
+    """Gradiente do lote inteiro, em partes se não couber de uma vez; devolve a perda média."""
+    total, falta_dividir = rotulos(items), True
+
+    def inteiro_ou_parte(parte):
+        nonlocal valor, falta_dividir
+        if len(parte) == len(items):
+            optimizer.zero_grad(set_to_none=True)  # também apaga o que um backward interrompido deixou
+        elif falta_dividir:
+            optimizer.zero_grad(set_to_none=True)
+            falta_dividir = False
+        # Cada parte pesa pelo número de tokens treinados: a soma é a mesma média do lote inteiro.
+        peso = rotulos(parte) / max(1, total) if len(parte) < len(items) else 1.0
+        if peso == 0:
+            return
+        loss = batch_loss(parte) * peso
+        scaler.scale(loss).backward()
+        valor += loss.item()
+
+    valor = 0.0
+    partes_que_cabem(items, inteiro_ou_parte)
+    return valor
+
+
 @torch.no_grad()
 def validate(items):
     if not items:
@@ -684,7 +732,11 @@ def validate(items):
     model.eval()
     lotes = make_batches(items, shuffle=False)
     # Média por exemplo (cada lote pesa pelo número de exemplos, como antes com lotes do mesmo tamanho).
-    total = sum(batch_loss(lote).item() * len(lote) for lote in lotes)
+    total = 0.0
+    for lote in lotes:
+        partes = []  # (perda, tokens treinados): um lote dividido dá a mesma média que inteiro
+        partes_que_cabem(lote, lambda parte: partes.append((batch_loss(parte).item(), rotulos(parte))))
+        total += sum(l * n for l, n in partes if n) / max(1, sum(n for _, n in partes)) * len(lote)
     model.train()
     return total / len(items)
 
@@ -842,14 +894,11 @@ for epoch in range(ponto_epoca, args.epochs + 1):
     for k, lote in enumerate(lotes[pular:], pular + 1):
         for group in optimizer.param_groups:
             group["lr"] = lr_at(step)
-        loss = batch_loss(lote + replay_items(n_replay))
-        optimizer.zero_grad(set_to_none=True)
-        scaler.scale(loss).backward()
+        valor = passo_do_lote(lote + replay_items(n_replay))
         scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         scaler.step(optimizer)
         scaler.update()
-        valor = loss.item()
         running += valor
         recente += valor
         n_recente += 1
