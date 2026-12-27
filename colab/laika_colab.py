@@ -49,6 +49,9 @@ TPUS = ["V6E1", "V5E1"]
 NOME_VERIFICACAO = "Laika no Colab"
 WORKFLOW_SINAL = "sinal.yml"
 # Os testes encurtam as esperas (colab/teste_laika_colab.py).
+# O "colab drivemount" roda drive.mount('<caminho>') na máquina, com o limite padrão de 2 minutos: autorizar depois disso
+# dava "mount failed". O CLI não tem opção para o limite, então ele vai junto do caminho (o "#" anula o resto da linha).
+CAMINHO_DRIVE = "/content/drive', timeout_ms=600000)#"
 ESPERA_AUTORIZACAO = float(os.environ.get("LAIKA_ESPERA_AUTORIZACAO", 8 * 60))  # o drivemount desiste em 10 min
 ESPERA = float(os.environ.get("LAIKA_ESPERA_SEG", 30))  # entre consultas, quando a conexão com o Colab cai
 ESPERA_VAGA = float(os.environ.get("LAIKA_ESPERA_VAGA_SEG", 90))  # entre pedidos quando não há GPU livre
@@ -646,7 +649,7 @@ class Execucao:
                 s.update(pediu=False, url=None, desde=None, enviado=False)
                 self.anunciar(f"A conexão com o Colab caiu ao montar o Drive; tentando de novo ({vez}/3)…", "drive")
                 time.sleep(min(20, ESPERA))
-            _, saida_cli = self.colab.rodar(["drivemount", "-s", self.args.sessao], ao_ler, ao_esperar,
+            _, saida_cli = self.colab.rodar(["drivemount", "-s", self.args.sessao, CAMINHO_DRIVE], ao_ler, ao_esperar,
                                             entrada=True, limite=12 * 60)
             self.estado.autorizar = None
             caiu = any("Connection was lost" in l for l in saida_cli)
