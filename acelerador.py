@@ -7,6 +7,8 @@ eager, bf16 nativo, sem GradScaler). A célula 1 do colab.ipynb instala o pacote
 Ainda não testado numa TPU de verdade (o ambiente de desenvolvimento não tem uma): rode um treino curto antes.
 """
 import os
+import shutil
+import tempfile
 
 import torch
 
@@ -71,6 +73,21 @@ def para_cpu(obj):
     if isinstance(obj, (list, tuple)):
         return type(obj)(para_cpu(v) for v in obj)
     return obj
+
+
+def abrir_retomada(caminho, limite=3e9):
+    """torch.load de um ponto de retomada no processador. Os grandes (o de 500M tem ~6 GB, mais que a folga de RAM da
+    máquina da T4) são copiados para o disco local e lidos aos poucos (mmap), sem ocupar a memória inteira."""
+    caminho = str(caminho)
+    if os.path.getsize(caminho) < limite:
+        return torch.load(caminho, map_location="cpu", weights_only=False)
+    with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as t:
+        local = t.name
+    try:
+        shutil.copyfile(caminho, local)
+        return torch.load(local, map_location="cpu", weights_only=False, mmap=True)
+    finally:
+        os.unlink(local)  # no Linux, o mapeamento continua válido depois de apagar
 
 
 def salvar(obj, caminho, device):

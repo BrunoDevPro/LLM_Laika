@@ -27,7 +27,7 @@ import threading
 import acelerador
 from config import PRESETS, sob_medida
 from data_utils import SPECIAL_TOKENS, EOT_TOKEN, UNK_TOKEN
-from model import build_model
+from model import RECALCULAR_ACIMA, build_model
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--preset", default="tiny", choices=[*PRESETS, "sob_medida"])
@@ -445,6 +445,9 @@ model = build_model(cfg).to(device)
 # torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
 # Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
 n_params = model.num_params()
+model.recalcular = n_params > RECALCULAR_ACIMA
+if model.recalcular:
+    print("Modelo grande: as camadas são recalculadas na volta (menos memória, ~25% mais lento).")
 tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block * MUNDO
 print(f"Tokens: {len(train_data):,} | Parâmetros: {n_params:,} | "
       f"tokens/parâmetro: {len(train_data) / n_params:.3g} (ideal ≈ 20) | "
@@ -542,7 +545,7 @@ if distribuido:
     ddp = rodar_modelo = torch.nn.parallel.DistributedDataParallel(
         avaliar_perda, device_ids=[LOCAL] if use_cuda else None,
         gradient_as_bucket_view=True)  # sem uma segunda cópia dos gradientes (2 GB num modelo de 500M)
-if args.compile and use_cuda:
+if args.compile and use_cuda and not model.recalcular:  # compilar e recalcular juntos nunca foi testado
     rodar_modelo = torch.compile(rodar_modelo)
 
 
@@ -579,6 +582,8 @@ optimizer = torch.optim.AdamW(
     lr=cfg["learning_rate"], betas=(0.9, 0.95),
     # Fundido: a atualização de todos os pesos num único kernel da GPU (~5% mais rápido; mesmos números).
     **({"fused": True} if use_cuda else {}),
+    # Na TPU, um peso de cada vez: em grupo, o passo do AdamW copiava todos os pesos de uma vez na memória.
+    **({"foreach": False} if device == "tpu" else {}),
 )
 scaler = torch.amp.GradScaler("cuda", enabled=use_cuda and not bf16)
 
@@ -595,7 +600,7 @@ start_step, best_val, evals_without_gain, retomado = 0, float("inf"), 0, False
 if args.resume and last_path.exists():
     # No processador: o arquivo (pesos + otimizador, ~6 GB num modelo de 500M) não cabe junto com o modelo numa T4;
     # o load_state_dict abaixo copia cada parte para o acelerador.
-    last = torch.load(last_path, map_location="cpu", weights_only=False)
+    last = acelerador.abrir_retomada(last_path)
     if not mesma_arquitetura(last["config"]):
         raise SystemExit(f"O treino interrompido no Drive é do {descrever(last['config'])}. Para trocar de "
                          f"preset ({args.preset}), use MODO = \"do_zero\".")
@@ -702,20 +707,24 @@ for step in range(start_step, cfg["max_steps"] + 1):
                   "--resume (MODO \"continuar\") para continuar daqui.", flush=True)
             break
 
-    optimizer.zero_grad(set_to_none=True)
-    try:
-        for micro in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum (× processos)
-            x, y = antecipador.proximo()
-            # Com vários processos, os gradientes só são somados entre eles na última passada da acumulação.
-            sincronizar = ddp is None or micro == cfg["accum"] - 1
-            with (contextlib.nullcontext() if sincronizar else ddp.no_sync()):
-                with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-                    loss = perda(x, y) / cfg["accum"]
-                scaler.scale(loss).backward()
-    except torch.cuda.OutOfMemoryError:
-        # "auto": o micro-lote maior não coube. Volta para a metade (mais acumulação, mesmos tokens) e refaz o passo.
-        if not micro_auto or cfg["batch_size"] <= 1 or step > start_step + 20:
-            raise
+    while True:
+        optimizer.zero_grad(set_to_none=True)
+        try:
+            for micro in range(cfg["accum"]):  # acumulação: o lote efetivo é batch_size × accum (× processos)
+                x, y = antecipador.proximo()
+                # Com vários processos, os gradientes só são somados entre eles na última passada da acumulação.
+                sincronizar = ddp is None or micro == cfg["accum"] - 1
+                with (contextlib.nullcontext() if sincronizar else ddp.no_sync()):
+                    with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
+                        loss = perda(x, y) / cfg["accum"]
+                    scaler.scale(loss).backward()
+            break
+        except torch.cuda.OutOfMemoryError:
+            # Só numa GPU (com vários processos, um sozinho não pode mudar o lote; e a TPU não avisa assim).
+            if not use_cuda or distribuido or cfg["batch_size"] <= 1:
+                raise
+        # Fora do except, para a memória ficar livre. Metade do micro-lote, o dobro da acumulação (os mesmos tokens
+        # por passo), quantas vezes for preciso, em qualquer passo.
         optimizer.zero_grad(set_to_none=True)
         x = y = loss = None
         torch.cuda.empty_cache()
@@ -724,14 +733,6 @@ for step in range(start_step, cfg["max_steps"] + 1):
         print(f"Faltou memória: micro-lote {cfg['batch_size']} × acumulação {cfg['accum']}", flush=True)
         antecipador.fechar()
         antecipador = Antecipador(train_data, cfg["batch_size"], [0, step])
-        for group in optimizer.param_groups:
-            group["lr"] = lr_at(step)
-        optimizer.zero_grad(set_to_none=True)
-        for _ in range(cfg["accum"]):
-            x, y = antecipador.proximo()
-            with torch.autocast(device_type=device, dtype=amp_dtype, enabled=use_amp):
-                loss = perda(x, y) / cfg["accum"]
-            scaler.scale(loss).backward()
     scaler.unscale_(optimizer)
     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     scaler.step(optimizer)

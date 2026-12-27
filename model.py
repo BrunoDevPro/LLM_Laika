@@ -13,6 +13,7 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 
 def rope_tables(block_size, head_dim, theta=10000.0):
@@ -101,11 +102,17 @@ class Block(nn.Module):
         return x + self.ff(self.ln2(x)), novo
 
 
+# Acima disto (o de 500M), o treino recalcula as camadas na volta em vez de guardá-las: ~4x menos memória, ~25% mais
+# lento. Sem isso, o de 500M não cabe nos 16 GB de um chip da TPU do Kaggle nem da T4 no fine-tuning.
+RECALCULAR_ACIMA = 300_000_000
+
+
 class TinyLLM(nn.Module):
     def __init__(self, vocab_size, block_size, embed_size, heads, layers, dropout=0.1, rope=False,
                  rope_theta=10000.0):
         super().__init__()
         self.block_size = block_size
+        self.recalcular = False  # ver RECALCULAR_ACIMA; ligado pelo train.py e pelo finetune.py
         self.rope = rope
         self.tok_emb = nn.Embedding(vocab_size, embed_size)
         if rope:
@@ -155,7 +162,11 @@ class TinyLLM(nn.Module):
         calcula a perda em pedaços com ele, sem guardar os logits do lote inteiro (B × T × vocabulário)."""
         x, rope = self._entrada(idx, 0)
         for block in self.blocks:
-            x = block(x, rope)
+            if self.recalcular and self.training and torch.is_grad_enabled():
+                # Com dropout, a volta precisa dos mesmos sorteios da ida (preserve_rng_state).
+                x = checkpoint(block, x, rope, use_reentrant=False, preserve_rng_state=self.drop.p > 0)
+            else:
+                x = block(x, rope)
         x = self.ln_f(x)
         return x if so_estado else self.head(x)
 

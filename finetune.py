@@ -56,7 +56,7 @@ from data_utils import (history_always, load_qa_examples, parse_qa_text, synthet
                         reading_examples, chat_turn, rag_chunks, wants_rag, knowledge_examples, normalize, wants_summary,
                         MAX_CONTEXT_WORDS,
                         ASSISTANT_TOKEN, END_TOKEN, EOT_TOKEN, PAD_TOKEN, USER_TOKEN)
-from model import build_model
+from model import RECALCULAR_ACIMA, build_model
 from prepare_data import ler_sft
 from rag import RAG_VERSAO, RagIndex, open_index, wiki_passages
 
@@ -166,6 +166,15 @@ block = cfg["block_size"]
 model = build_model(cfg, dropout=args.dropout).to(device)
 model.load_state_dict(ckpt["model"])
 n_params = sum(p.numel() for p in model.parameters())
+model.recalcular = n_params > RECALCULAR_ACIMA
+if model.recalcular:
+    print("Modelo grande: as camadas são recalculadas na volta (menos memória, ~25% mais lento).")
+    if device == "tpu":  # repetir os mesmos sorteios na volta não foi testado na TPU: sem dropout
+        for m in model.modules():
+            if isinstance(m, torch.nn.Dropout):
+                m.p = 0.0
+            elif isinstance(getattr(m, "dropout", None), float):
+                m.dropout = 0.0
 # Modelos maiores com a taxa do de 7M quase não aprendiam os exemplos escritos (nem o próprio nome).
 lr = args.lr if args.lr is not None else (1e-4 if n_params > 20e6 else 5e-5)
 print(f"Pré-treino carregado (val loss {ckpt['val_loss']:.4f}, step {ckpt['step']}, "
@@ -782,7 +791,8 @@ def show_samples():
 
 # ---------- Treino ----------
 optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01,
-                              **({"fused": True} if device == "cuda" else {}))  # fundido: ~5% mais rápido
+                              **({"fused": True} if device == "cuda" else {}),  # fundido: ~5% mais rápido
+                              **({"foreach": False} if device == "tpu" else {}))  # sem copiar todos os pesos de uma vez
 
 
 def epoch_batches():
@@ -827,7 +837,7 @@ assinatura = json.dumps({"opcoes": {k: v for k, v in sorted(vars(args).items()) 
                          "pretreino": [ckpt["step"], ckpt["val_loss"], n_params]}, sort_keys=True)
 retomada = None
 if last_path.exists():
-    retomada = torch.load(last_path, map_location="cpu", weights_only=False)
+    retomada = acelerador.abrir_retomada(last_path)
     if retomada["assinatura"] != assinatura:
         print("Há um ponto de retomada de um treino com outras opções (ou outro pré-treino): começando do zero.")
         retomada = None
