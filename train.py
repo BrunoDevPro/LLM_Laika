@@ -416,10 +416,10 @@ if args.micro_lote and device != "cpu" and not (str(args.micro_lote).lower() == 
     print(f"Micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
 if device == "tpu":
     # Na TPU a perda também é calculada em pedaços: os logits do lote inteiro (16 × 2048 × 24 mil = 2,9 GB) somados ao
-    # resto estouravam os 32 GB da v6e. Num acelerador só, e sem um micro-lote numérico pedido, metade do lote com o
-    # dobro da acumulação (os mesmos tokens por passo).
+    # resto estouravam os 32 GB da v6e. Sem um micro-lote numérico pedido, metade do lote com o dobro da acumulação
+    # (os mesmos tokens por passo); vale também por chip na v5e-8 do Kaggle, que tem 16 GB em cada um.
     perda_pedacos = True
-    if not distribuido and not str(args.micro_lote or "").isdigit() and cfg["batch_size"] > 1:
+    if not str(args.micro_lote or "").isdigit() and cfg["batch_size"] > 1:
         cfg["batch_size"] //= 2
         cfg["accum"] = tokens_lote // cfg["batch_size"]
         print(f"TPU: micro-lote {cfg['batch_size']} × acumulação {cfg['accum']} (perda em pedaços)")
