@@ -407,11 +407,33 @@ public final class Texto {
         return numero(a) + " " + op + " " + numero(b) + " = " + numero(r) + ".";
     }
 
+    private static final Pattern PERGUNTA_DE_FATO = Pattern.compile(
+            "^(?:o que (?:e|sao|significa)|quem (?:e|foi|sao|foram)|qual (?:e|foi)|onde|quando|quant[oa]s?)\\b");
+
+    /** Pergunta sobre o que a própria Laika acabou de dizer: não vai para o RAG. Igual ao about_previous do Python. */
+    public static boolean sobreAResposta(String pergunta, String anterior) {
+        if (anterior == null || anterior.isEmpty() || separar(pergunta).length > 8 || nomeDaPergunta(pergunta) != null) {
+            return false;
+        }
+        if (PERGUNTA_DE_FATO.matcher(String.join(" ", palavras(pergunta))).find()) return false;
+        List<String> ws = palavrasDeConteudo(pergunta);
+        Set<String> ditas = new HashSet<>();
+        for (String w : palavrasDeConteudo(anterior)) ditas.add(IndiceRag.radical(w));
+        if (ws.isEmpty() || ws.size() > 2) return false;
+        for (String w : ws) if (!ditas.contains(IndiceRag.radical(w))) return false;
+        return true;
+    }
+
     public static boolean querRag(String pergunta) {
+        return querRag(pergunta, null);
+    }
+
+    public static boolean querRag(String pergunta, String anterior) {
         String[] todas = separar(pergunta);
         if (pergunta.contains("Contexto:") || todas.length > 40 || mensagemSocial(pergunta)) return false;
         String assunto = assuntoDoPedido(pergunta);
         if (assunto != null) return palavrasPessoais(assunto).isEmpty();
+        if (sobreAResposta(pergunta, anterior)) return false;
         List<String> primeiras = new ArrayList<>();
         for (int i = 0; i < Math.min(2, todas.length); i++) {
             primeiras.add(tirarPontas(todas[i].toLowerCase(Locale.ROOT), ",.!?:;"));

@@ -403,8 +403,10 @@ def add_context(lists, share):
     for examples in lists:
         marcados = []
         for example in examples:
-            _, question, _ = split_conversation(example)
-            marcados.append(random.random() < share and wants_rag(question))
+            history, question, _ = split_conversation(example)
+            # A resposta anterior, nas conversas: pergunta sobre ela não vai para o RAG (como no chat).
+            anterior = history.rsplit(ASSISTANT_TOKEN, 1)[-1].replace(END_TOKEN, "").strip() if history else None
+            marcados.append(random.random() < share and wants_rag(question, anterior))
         escolhidos.append(marcados)
     perguntas = [split_conversation(e)[1] for examples, marcados in zip(lists, escolhidos)
                  for e, m in zip(examples, marcados) if m]
