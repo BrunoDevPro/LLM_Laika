@@ -25,8 +25,7 @@ Projeto novo partindo do pré-treino da Ember ou da Peony (`PARTIR_DE`), sem tre
 
 ## Mudanças de código necessárias antes
 
-- RAG: `wants_rag` (Python e `Texto.java`) manda buscar "Estou triste hoje", "Pode encurtar?", "Agora deixe o final
-  mais feliz", "Conte uma história sobre um dragão". Corrigir (pede APK novo); até lá, desligar o RAG no app.
+- RAG: corrigido na 0.24.0.
 - `finetune.py` para com "Não consegui gerar exemplos dos livros" sem os sintéticos: criar um modo só com as
   histórias (e um pouco de identidade), com campo na célula 4.
 - Falta também: documento com a especificação para a outra sessão e um validador (formato e histórias parecidas).
@@ -46,7 +45,6 @@ por uma, por exemplo biologia.
 - Falta no código: separar os artigos por área (o download atual não traz categorias), escolher a pasta na célula 3
   (`--books` é fixo) e um fine-tuning sem os exemplos gerais.
 
-## Guardado para o próximo APK (0.24.0)
+## Feito na 0.24.0
 
-- Atalhos da tela Treinar retirados (código pronto; APK não enviado, a pedido).
-- Correção da busca (RAG) descrita acima, no Python e no Java.
+Atalhos da tela Treinar retirados e busca (RAG) corrigida para conversa e pedidos de criação e ajuste.

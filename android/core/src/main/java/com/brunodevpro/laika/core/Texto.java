@@ -428,12 +428,45 @@ public final class Texto {
         return querRag(pergunta, null);
     }
 
+    // Conversa e pedidos de criação ou de ajuste não vão para a busca (como o wants_rag do data_utils.py).
+    private static final Pattern CRIACAO = Pattern.compile(
+            "\\b(?:um|uma|outro|outra) (?:historia|historinha|conto|fabula|poema|poesia|piada|rima|letra)\\b");
+    private static final Set<String> VERBOS_CRIAR = conjunto("conte conta contar escreva escreve escrever invente "
+            + "inventa inventar crie cria criar faca faz fazer componha");
+    private static final Set<String> AJUSTE = conjunto("deixe deixa mude troque coloque tire aumente diminua encurte "
+            + "reescreva refaca");
+    private static final Set<String> PODE_AJUSTAR = conjunto("encurtar mudar repetir continuar aumentar reescrever "
+            + "trocar tirar melhorar");
+    private static final Set<String> PRIMEIRA_PESSOA = conjunto("estou to tou sinto sou tenho vou quero queria gosto "
+            + "adoro amo odeio acho preciso fiquei fui acordei estava tava");
+    private static final Set<String> PERGUNTANDO = conjunto("saber sobre que quem qual quais onde quando como quanto "
+            + "quantos quantas");
+
     public static boolean querRag(String pergunta, String anterior) {
         String[] todas = separar(pergunta);
         if (pergunta.contains("Contexto:") || todas.length > 40 || mensagemSocial(pergunta)) return false;
+        List<String> ws = new ArrayList<>();
+        for (String p : todas) {
+            String w = tirarPontas(normalizar(p), ",.!?:;\"'()");
+            if (!w.isEmpty()) ws.add(w);
+        }
+        // "Conte uma história sobre um dragão" (mas "Me conte a história do Brasil" busca)
+        if (CRIACAO.matcher(String.join(" ", ws)).find() && ws.stream().anyMatch(VERBOS_CRIAR::contains)) return false;
         String assunto = assuntoDoPedido(pergunta);
         if (assunto != null) return palavrasPessoais(assunto).isEmpty();
         if (sobreAResposta(pergunta, anterior)) return false;
+        if (ws.stream().noneMatch(PERGUNTANDO::contains)) {
+            List<String> inicio = new ArrayList<>(ws);
+            inicio.removeIf(w -> w.equals("agora") || w.equals("mas") || w.equals("e") || w.equals("entao"));
+            // "Agora deixe o final mais feliz", "Pode encurtar?"
+            if (!inicio.isEmpty() && (AJUSTE.contains(inicio.get(0))
+                    || (inicio.get(0).equals("pode") || inicio.get(0).equals("poderia"))
+                    && inicio.subList(1, Math.min(3, inicio.size())).stream().anyMatch(PODE_AJUSTAR::contains))) {
+                return false;
+            }
+            // "Estou triste hoje", "Tenho um cachorro"
+            if (ws.subList(0, Math.min(3, ws.size())).stream().anyMatch(PRIMEIRA_PESSOA::contains)) return false;
+        }
         List<String> primeiras = new ArrayList<>();
         for (int i = 0; i < Math.min(2, todas.length); i++) {
             primeiras.add(tirarPontas(todas[i].toLowerCase(Locale.ROOT), ",.!?:;"));

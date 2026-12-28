@@ -127,6 +127,8 @@ de mentira (`colab/teste_laika_colab.py`); na primeira vez, acompanhe pela tela 
 - Na alpha 0.14.1: em Testar respostas, o modelo em uso aparece no topo com **Trocar**, há a opção **Respostas
   rápidas**, os botões não aparecem mais cortados e o relatório começa reduzido (toque para estender; lá ficam
   Exportar, Renomear e Excluir).
+- Na alpha 0.24.0: **PQ-Bench** em Testar respostas (nota de 0 a 100 para modelos pequenos, no próprio celular)
+  e a busca (RAG) não é mais usada em conversa e em pedidos de criação ou de ajuste.
 - Na alpha 0.24.0 **todos os atalhos da tela Treinar foram retirados** (marque as células e escolha a GPU à mão);
   os atalhos citados abaixo e nos guias não existem mais.
 - Na alpha 0.14.2: atalho **Estender o 100M** em Treinar: escolha o total de GigaVerbo (4 a 10 bilhões de tokens),

@@ -519,6 +519,17 @@ _PERSONAL = {"voce", "voces", "seu", "sua", "seus", "suas", "teu", "tua", "te", 
 _INSTRUCTIONS = {"corrija", "complete", "termine", "resuma", "continue", "escreva", "crie", "use", "cite",
                  "conjugue", "passe", "transforme", "separe", "traduza", "classifique", "calcule", "conte",
                  "faca", "leia", "vamos", "apresente"}
+# Conversa e pedidos de criação ou de ajuste não vão para a busca ("Estou triste hoje" achava um artigo).
+_CRIACAO = re.compile(r"\b(?:um|uma|outro|outra) (?:historia|historinha|conto|fabula|poema|poesia|piada|rima|letra)\b")
+_VERBOS_CRIAR = {"conte", "conta", "contar", "escreva", "escreve", "escrever", "invente", "inventa", "inventar",
+                 "crie", "cria", "criar", "faca", "faz", "fazer", "componha"}
+_AJUSTE = {"deixe", "deixa", "mude", "troque", "coloque", "tire", "aumente", "diminua", "encurte", "reescreva",
+           "refaca"}
+_PODE_AJUSTAR = {"encurtar", "mudar", "repetir", "continuar", "aumentar", "reescrever", "trocar", "tirar", "melhorar"}
+_PRIMEIRA_PESSOA = {"estou", "to", "tou", "sinto", "sou", "tenho", "vou", "quero", "queria", "gosto", "adoro", "amo",
+                    "odeio", "acho", "preciso", "fiquei", "fui", "acordei", "estava", "tava"}
+_PERGUNTANDO = {"saber", "sobre", "que", "quem", "qual", "quais", "onde", "quando", "como", "quanto", "quantos",
+                "quantas"}
 MAX_CONTEXT_WORDS = 80
 # "Laika" é o nome da IA (pessoal), mas também da cadela do Sputnik 2: com estas palavras, é a cadela.
 _LAIKA_CADELA = {"cadela", "cadelinha", "cachorra", "cachorrinha", "cao", "sputnik", "espaco", "espacial",
@@ -795,11 +806,20 @@ def wants_rag(question, previous_answer=None):
     """
     if "Contexto:" in question or len(question.split()) > 40 or social_message(question):
         return False
+    words = [w for w in (normalize(p).strip(",.!?:;\"'()") for p in question.split()) if w]
+    if _CRIACAO.search(" ".join(words)) and _VERBOS_CRIAR.intersection(words):
+        return False  # "Conte uma história sobre um dragão" (mas "Me conte a história do Brasil" busca)
     topic = request_topic(question)
     if topic is not None:
         return not personal_words(topic)
     if about_previous(question, previous_answer):
         return False
+    if not _PERGUNTANDO.intersection(words):
+        start = [w for w in words if w not in ("agora", "mas", "e", "entao")]
+        if start and (start[0] in _AJUSTE or (start[0] in ("pode", "poderia") and _PODE_AJUSTAR.intersection(start[1:3]))):
+            return False  # "Agora deixe o final mais feliz", "Pode encurtar?"
+        if _PRIMEIRA_PESSOA.intersection(words[:3]):
+            return False  # "Estou triste hoje", "Tenho um cachorro"
     first_words = [w.lower().strip(",.!?:;") for w in question.strip().split()[:2]]
     if first_words and first_words[0] == "me":  # "Me conte...", "Me dê..."
         first_words = first_words[1:]
