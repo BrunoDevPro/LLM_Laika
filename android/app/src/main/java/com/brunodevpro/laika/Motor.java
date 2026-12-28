@@ -1,5 +1,9 @@
 package com.brunodevpro.laika;
 
+import org.json.JSONObject;
+import org.json.JSONException;
+import org.json.JSONArray;
+import com.brunodevpro.laika.core.PqBench;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -857,6 +861,79 @@ final class Motor {
             final String e = erro;
             naTela(() -> fim.fim(e == null ? r : null, e));
             avisarEstado();
+        });
+    }
+
+    /** Os resultados da PQ-Bench guardados (do mais antigo para o mais novo). */
+    JSONArray resultadosPq() {
+        File f = new File(ctx.getFilesDir(), "pqbench.json");
+        try {
+            if (f.exists()) return new JSONArray(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+        } catch (IOException | JSONException ignorado) {
+            // arquivo estragado: começa de novo
+        }
+        return new JSONArray();
+    }
+
+    void gravarResultadosPq(JSONArray todos) {
+        try {
+            Files.write(new File(ctx.getFilesDir(), "pqbench.json").toPath(),
+                    todos.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            avisarUsuario("Não deu certo", "Não consegui guardar o resultado: " + e.getMessage());
+        }
+    }
+
+    /**
+     * PQ-Bench no modelo em uso (o de completar texto ou o de conversa): só compara probabilidades, sem sorteio.
+     * Como uma tarefa longa: segue com a tela apagada, mostra o progresso e pode ser cancelada.
+     */
+    void pqbench(boolean conversa) {
+        if (!pronto) return;
+        emFundo("PQ-Bench: carregando o modelo…", true, () -> {
+            Laika m = conversa ? chat : base;
+            if (m == null) { // um modelo grande por vez
+                Laika outro = conversa ? base : chat;
+                if (outro != null && grande(outro)) {
+                    outro.modelo.fechar();
+                    if (conversa) base = null;
+                    else chat = null;
+                }
+                m = carregar(conversa ? refChat : refBase);
+                if (conversa) chat = m;
+                else base = m;
+            }
+            long t0 = System.nanoTime();
+            int[] ultimo = {-1};
+            PqBench.Resultado r = PqBench.avaliar(m.modelo, tok, (feito, total) -> {
+                if (pararTarefa.get()) throw new Parado();
+                int pct = (int) (feito * 100 / total);
+                if (pct == ultimo[0]) return;
+                ultimo[0] = pct;
+                long falta = (System.nanoTime() - t0) / 1_000_000_000L * (total - feito) / Math.max(1, feito);
+                tarefa(pct < 3 ? "PQ-Bench…" : String.format(Locale.getDefault(), "PQ-Bench (faltam ~%s)…",
+                        falta < 90 ? falta + " s" : (falta + 30) / 60 + " min"), pct);
+            });
+            try {
+                JSONObject o = new JSONObject();
+                o.put("modelo", nomeExibido);
+                o.put("tipo", conversa ? "conversa" : "completar");
+                o.put("data", System.currentTimeMillis());
+                o.put("segundos", (System.nanoTime() - t0) / 1_000_000_000L);
+                o.put("nota", r.nota);
+                o.put("de", r.de);
+                o.put("ate", r.ate);
+                JSONArray n = new JSONArray();
+                for (double a : r.niveis) n.put(a);
+                o.put("niveis", n);
+                JSONArray todos = resultadosPq();
+                todos.put(o);
+                gravarResultadosPq(todos);
+            } catch (JSONException e) {
+                throw new IOException(e.getMessage());
+            }
+            avisarUsuario("PQ-Bench", String.format(Locale.getDefault(), "Nota %.1f de 100 (entre %.1f e %.1f). "
+                    + "O resultado está em Testar respostas.", r.nota, r.de, r.ate));
         });
     }
 

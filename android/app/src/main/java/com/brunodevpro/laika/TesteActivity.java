@@ -21,6 +21,8 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.brunodevpro.laika.core.PqBench;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -406,6 +408,49 @@ public class TesteActivity extends ComponentActivity implements Motor.Ouvinte {
             botao(l1, "Exportar", true, v -> escolherFormato());
             botao(l1, "Renomear", false, v -> renomear());
             botao(l1, "Excluir", false, v -> excluir());
+        }
+
+        mostrarPq();
+    }
+
+    /** PQ-Bench: botões para rodar no modelo em uso e os resultados guardados. */
+    private void mostrarPq() {
+        secao("PQ-BENCH");
+        LinearLayout c = cartao();
+        c.addView(texto("Teste de 1.169 itens para modelos pequenos: compara qual de duas continuações o modelo acha "
+                + "mais provável. 0 = chute, 100 = tudo certo; abaixo de ~14 pode ser só estatística de palavras "
+                + "vizinhas. Segundos nos modelos pequenos, dezenas de minutos nos de 100M ou mais.", 12,
+                R.color.aviso, false));
+        LinearLayout l = linha(c);
+        if (motor.temBase) botao(l, "Rodar (completar texto)", true, v -> motor.pqbench(false));
+        botao(l, "Rodar (conversa)", !motor.temBase, v -> motor.pqbench(true));
+        JSONArray todos = motor.resultadosPq();
+        SimpleDateFormat quando = new SimpleDateFormat("dd/MM HH:mm", new Locale("pt", "BR"));
+        for (int i = todos.length() - 1; i >= 0; i--) {
+            JSONObject o = todos.optJSONObject(i);
+            final int indice = i;
+            LinearLayout r = cartao();
+            r.addView(texto(String.format(Locale.getDefault(), "%.1f  ·  %s", o.optDouble("nota"),
+                    o.optString("modelo")), 16, R.color.topo_texto, true));
+            r.addView(texto(String.format(Locale.getDefault(), "IC 95%%: %.1f a %.1f · %s · %s · %d s",
+                    o.optDouble("de"), o.optDouble("ate"), o.optString("tipo"),
+                    quando.format(new Date(o.optLong("data"))), o.optLong("segundos")), 12, R.color.topo_sub, false));
+            StringBuilder s = new StringBuilder();
+            JSONArray n = o.optJSONArray("niveis");
+            for (int k = 0; n != null && k < n.length(); k++) {
+                s.append(k == 0 ? "" : "\n").append(PqBench.NIVEIS[k]).append(k == 0 ? " (fora da nota)" : "")
+                        .append(String.format(Locale.getDefault(), ": %.1f%%", n.optDouble(k)));
+            }
+            TextView niveis = texto(s.toString(), 13, R.color.texto_laika, false);
+            niveis.setPadding(0, dp(6), 0, 0);
+            r.addView(niveis);
+            botao(linha(r), "Apagar", false, v -> new AlertDialog.Builder(this).setTitle("Apagar este resultado?")
+                    .setPositiveButton("Apagar", (d, w) -> {
+                        JSONArray atual = motor.resultadosPq();
+                        atual.remove(indice);
+                        motor.gravarResultadosPq(atual);
+                        montar();
+                    }).setNegativeButton("Cancelar", null).show());
         }
     }
 
