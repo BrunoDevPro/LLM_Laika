@@ -591,6 +591,9 @@ de tokens custa ~4× o do 100M.
 - [ ] Treinar; esperar as 30 mil mensagens e 10 mil conversas escritas (especificação enviada ao usuário em 17/11) antes
   do fine-tuning.
 
+### Fase 3e — Conversa normal e modelo de histórias (anotado em 28/12/2026; nada implementado)
+Ver `docs/PLANO_CONVERSA_HISTORIAS.md`.
+
 ### Fase 4 — RAG
 - [ ] Índice com a Wikipédia inteira + Wikisource + livros (~4–5 GB). **Não** indexar o GigaVerbo.
 - [ ] Vários trechos por pergunta quando a janela permitir; manter o limite de confiança.
