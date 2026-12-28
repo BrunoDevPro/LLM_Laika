@@ -45,3 +45,8 @@ por uma, por exemplo biologia.
 - Medir com ~100 perguntas escritas antes do treino.
 - Falta no código: separar os artigos por área (o download atual não traz categorias), escolher a pasta na célula 3
   (`--books` é fixo) e um fine-tuning sem os exemplos gerais.
+
+## Guardado para o próximo APK (0.24.0)
+
+- Atalhos da tela Treinar retirados (código pronto; APK não enviado, a pedido).
+- Correção da busca (RAG) descrita acima, no Python e no Java.
