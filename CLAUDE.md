@@ -272,8 +272,7 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
   cliente REST (disparo com `return_run_details`, procura pelo código do pedido no `run-name` como reserva,
   verificação, cancelar, `sinal.yml`, artefatos com redirecionamento sem o token).
 - No app: `ColabActivity` (tela **Treinar**: configuração, células com os campos `#@param`, atalhos, GPU, execuções com o andamento
-  ao vivo, autorização do Drive, cancelar, registro, "Modelos prontos"; atalhos "1 milhão de artigos" = célula 2
-  sem GPU, e "Modelo de 50M" = células 3, 4 e 6 com `colab_50m`, `do_zero` e A100), `Colab` (token em `noBackupFilesDir`,
+  ao vivo, autorização do Drive, cancelar, registro, "Modelos prontos"; sem atalhos desde a 0.24.0: o usuário pediu para tirar), `Colab` (token em `noBackupFilesDir`,
   execuções acompanhadas), `ColabService` (0.22.0: serviço em primeiro plano `specialUse` que consulta a cada 1 min
   enquanto há execução pedida, com notificação fixa do andamento; ao rodar, o app pede para sair da economia de
   bateria), `ColabJob` (JobScheduler persistente, reserva: religa o serviço depois de reiniciar o celular) e `ColabReceiver`
@@ -408,7 +407,7 @@ app (tela Colab) --API do GitHub--> workflow colab.yml (runner Linux) --Colab CL
     a paciência normal teria parado tudo); `passos_antes`/`tokens_antes` somam as rodadas para o `laika_info.json`.
     O `edu_high` do GigaVerbo-v2 tem ~16,2 milhões de documentos (76 GB em parquet) e, por amostra de 4 grupos,
     ~65 bilhões de tokens (contagem do tokenizer do Tucano; toxicidade ≤ 2 tira <1%): os 10 bilhões da célula 2
-    são ~15% dele. No app (0.14.2), Treinar → **Estender o 100M** prepara as células 2 (sem GPU) e 3 (A100, "continuar",
+    são ~15% dele. No app (0.14.2 a 0.23.0; o atalho saiu na 0.24.0), Treinar → **Estender o 100M** preparava as células 2 (sem GPU) e 3 (A100, "continuar",
     PASSOS = tokens novos ÷ 262.144) e mostra horas e unidades estimadas (`ColabActivity.confirmarExtensao`).
 
 40. **O Drive do Colab grava em segundo plano** (02/11): o usuário baixou o GigaVerbo várias vezes e a célula 2 sempre
