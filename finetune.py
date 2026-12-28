@@ -163,7 +163,7 @@ ckpt = torch.load(out_dir / "pretrain_best.pt", map_location="cpu")
 cfg = ckpt["config"]
 block = cfg["block_size"]
 
-model = build_model(cfg, dropout=args.dropout).to(device)
+model = build_model(cfg, dropout=args.dropout).para_dispositivo(device)
 model.load_state_dict(ckpt.pop("model"))
 n_params = sum(p.numel() for p in model.parameters())
 model.recalcular = n_params > RECALCULAR_ACIMA

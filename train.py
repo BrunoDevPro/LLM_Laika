@@ -441,7 +441,7 @@ if len(val_data) < block * 10 or len(train_data) < block * 100:
     raise SystemExit(f"Poucos dados ({len(train_data)} tokens). Adicione mais livros.")
 
 # Parâmetros vs. tokens: regra prática ~20 tokens de treino por parâmetro.
-model = build_model(cfg).to(device)
+model = build_model(cfg).para_dispositivo(device)
 # torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
 # Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
 n_params = model.num_params()
