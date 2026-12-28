@@ -1,4 +1,4 @@
-# Próximos textos de fine-tuning: conversa e histórias
+# Próximos modelos: conversa, histórias e áreas especializadas
 
 Anotado em 28/12/2026, a pedido do usuário. **Nada implementado ainda.** São duas coisas separadas.
 
@@ -30,3 +30,18 @@ Projeto novo partindo do pré-treino da Ember ou da Peony (`PARTIR_DE`), sem tre
 - `finetune.py` para com "Não consegui gerar exemplos dos livros" sem os sintéticos: criar um modo só com as
   histórias (e um pouco de identidade), com campo na célula 4.
 - Falta também: documento com a especificação para a outra sessão e um validador (formato e histórias parecidas).
+
+## 3. Modelos especializados (história, geografia, biologia...)
+
+Anotado em 28/12/2026. **Nada implementado ainda.** Uma área por modelo (no app, podem ficar num grupo), começando
+por uma, por exemplo biologia.
+
+- 50 a 100M. Os artigos de uma área são poucos para treinar do zero (100 a 200 milhões de tokens é um chute): partir
+  do pré-treino da Ember e continuar com os textos da área, repetidos; ou, do zero, um de 50M com metade textos
+  gerais e metade da área.
+- Fine-tuning de respostas diretas ("O que é um órgão?" → a definição em uma ou duas frases, sem enrolação), cada
+  uma em várias formas, tiradas do texto da Wikipédia (e não escritas de memória por uma IA).
+- RAG só com os artigos da área (índice pequeno, cabe no celular).
+- Medir com ~100 perguntas escritas antes do treino.
+- Falta no código: separar os artigos por área (o download atual não traz categorias), escolher a pasta na célula 3
+  (`--books` é fixo) e um fine-tuning sem os exemplos gerais.
