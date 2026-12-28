@@ -181,6 +181,14 @@ class TinyLLM(nn.Module):
             novo.append(kv)
         return self.head(self.ln_f(x[:, -1:]))[:, -1], novo
 
+    def para_dispositivo(self, device):
+        """self.to(device) mantendo a saída e o embedding como um peso só. Na TPU, o to() cria um parâmetro novo para
+        cada módulo e desfaz o compartilhamento: os dois seriam treinados separados, e ao carregar o checkpoint num
+        modelo normal um deles apagaria o outro (o modelo sairia estragado)."""
+        self.to(device)
+        self.head.weight = self.tok_emb.weight
+        return self
+
     def num_params(self):
         return sum(p.numel() for p in self.parameters())
 
