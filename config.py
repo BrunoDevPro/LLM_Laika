@@ -85,13 +85,33 @@ PRESETS = {
 }
 
 
+def _mini(n):
+    """Modelos de 50 mil a 5 milhões, para medir a fluência de modelos minúsculos: vocabulário e janela menores (com os
+    8 mil tokens de sempre, só a tabela de palavras já passaria de 2 milhões) e cabeças de 16 a 32 dimensões."""
+    vocab = 8000 if n >= 4e6 else 4000 if n >= 1.2e6 else 2000 if n >= 3e5 else 1000
+    opcoes = []
+    for d in range(32, 257, 16):
+        for camadas in range(2, 9):
+            total = 12 * d * d * camadas + vocab * d
+            # o tamanho pedido em primeiro lugar (erros até 3% empatam), depois a profundidade mais equilibrada
+            ideal = min(8, max(2, round(4 + 2 * math.log10(n / 1e6))))
+            opcoes.append((max(0.03, abs(total - n) / n), abs(camadas - ideal), d, camadas))
+    d, camadas = min(opcoes)[2:]
+    cabecas = max(2, d // 32) if d % 32 == 0 else 2
+    return dict(block_size=256, embed_size=d, heads=cabecas, layers=camadas, dropout=0.0, rope=True, vocab_size=vocab,
+                batch_size=64, accum=1, learning_rate=2e-3 if n < 1e6 else 1e-3, tokenizer_mb=300, conversas_repeat=1,
+                max_steps=8000, warmup_steps=400, eval_every=250, eval_iters=40, patience=8)
+
+
 def sob_medida(milhoes):
     """O preset "sob_medida" (barrinhas do app): um modelo de ~N milhões de parâmetros. Escolhe largura, profundidade,
     janela, vocabulário, lote e taxa; o número de passos vem dos tokens pedidos (train.py --tokens-bilhoes).
     A profundidade cresce devagar com o tamanho; em 100M e 200M dá as mesmas medidas dos presets colab_100m/200m."""
     n = float(milhoes) * 1e6
-    if not 2e6 <= n <= 1e9:
-        raise ValueError("parâmetros: entre 2 e 1000 milhões")
+    if not 5e4 <= n <= 1e9:
+        raise ValueError("parâmetros: entre 50 mil e 1000 milhões")
+    if n < 5e6:
+        return _mini(n)
     vocab = 8000 if n < 20e6 else 16000 if n < 60e6 else 24000
     block = 512 if n < 20e6 else 1024 if n < 60e6 else 2048
     camadas_ideal = min(24, max(6, round(8 + 6 * math.log10(n / 1e7))))
