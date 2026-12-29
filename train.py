@@ -130,6 +130,10 @@ MUNDO, RANK, LOCAL = (int(os.environ.get(k, padrao)) for k, padrao in
 distribuido, principal = MUNDO > 1, int(os.environ.get("RANK", "0")) == 0
 device = acelerador.escolher()  # cuda, tpu (TorchTPU, na v6e-1/v5e-1 do Colab) ou cpu
 use_cuda = device == "cuda"
+# O roteiro do Kaggle diz qual acelerador tem de ser: sem isto, uma TPU que falhasse ao iniciar deixaria o treino cair
+# calado para o processador e gastar a sessão inteira nele.
+if os.environ.get("LAIKA_EXIGIR") not in (None, "", device):
+    raise SystemExit(f"Era para treinar em {os.environ['LAIKA_EXIGIR']}, mas só há {device}.")
 if distribuido:
     if use_cuda:
         torch.cuda.set_device(LOCAL)  # "cuda" passa a ser a GPU deste processo
@@ -196,12 +200,17 @@ if args.tokens_prontos:
     # Tokens prontos (de --so-tokenizar, em outra máquina): o tokenizer vem junto e fica também em --out, para o
     # fine-tuning e o export usarem o mesmo.
     tok_pronto = Path(args.tokens_prontos) / "tokenizer.json"
-    if tokenizer_path.exists() and tokenizer_path.read_bytes() != tok_pronto.read_bytes():
-        raise SystemExit(f"{tokenizer_path} é de outro treino que os tokens de {args.tokens_prontos}: use outra pasta "
-                         "em --out (ou apague-a) para começar do zero.")
-    if principal and not tokenizer_path.exists():
-        out_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy(tok_pronto, tokenizer_path)
+    # Só o processo 0 confere e copia: os outros liam o arquivo pela metade enquanto ele copiava, achavam que era de
+    # outro treino e saíam (com os 8 chips, o treino morria no começo). A cópia aparece de uma vez.
+    if principal:
+        if tokenizer_path.exists() and tokenizer_path.read_bytes() != tok_pronto.read_bytes():
+            raise SystemExit(f"{tokenizer_path} é de outro treino que os tokens de {args.tokens_prontos}: use outra "
+                             "pasta em --out (ou apague-a) para começar do zero.")
+        if not tokenizer_path.exists():
+            out_dir.mkdir(parents=True, exist_ok=True)
+            copia = tokenizer_path.with_suffix(".tmp")
+            shutil.copy(tok_pronto, copia)
+            os.replace(copia, tokenizer_path)
     tokenizer = Tokenizer.from_file(str(tok_pronto))
     print("Tokenizer e tokens prontos de", args.tokens_prontos)
 elif args.resume and tokenizer_path.exists():
@@ -445,7 +454,8 @@ model = build_model(cfg).para_dispositivo(device)
 # torch.compile: o modelo compilado só faz as contas; os pesos salvos são os do model (mesmos tensores).
 # Na TPU o TorchTPU já junta as operações sozinho (modo eager); o --compile fica só para a GPU.
 n_params = model.num_params()
-model.recalcular = n_params > RECALCULAR_ACIMA
+# LAIKA_RECALCULAR = 1 ou 0 força (o teste rápido do Kaggle liga num modelo pequeno, para exercitar o mesmo caminho).
+model.recalcular = os.environ.get("LAIKA_RECALCULAR", "1" if n_params > RECALCULAR_ACIMA else "0") == "1"
 if model.recalcular:
     print("Modelo grande: as camadas são recalculadas na volta (menos memória, ~25% mais lento).")
 tokens_por_passo = cfg["batch_size"] * cfg["accum"] * block * MUNDO
@@ -654,17 +664,25 @@ if not retomado and args.resume and best_path.exists():
     del ckpt
 
 
+def gravar(dados, caminho):
+    """Traz os tensores para o processador em TODOS os processos e só o 0 grava o arquivo. Na TPU, ler dados do
+    acelerador num processo só trava os outros (os chips precisam andar juntos)."""
+    if device == "tpu":
+        dados = acelerador.para_cpu(dados)
+    if principal:
+        torch.save(dados, caminho)
+
+
 def salvar_ultimo(step):
-    """Estado completo (pesos, otimizador, passo, sorteios) para continuar se a sessão cair. Só o processo 0 grava."""
-    if not principal:
-        return
+    """Estado completo (pesos, otimizador, passo, sorteios) para continuar se a sessão cair."""
     tmp = last_path.with_suffix(".tmp")
-    acelerador.salvar({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+    gravar({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                        "scaler": scaler.state_dict(), "config": cfg, "step": step, "best_val": best_val,
                        "evals_without_gain": evals_without_gain, "rng_torch": torch.get_rng_state(),
                        "rng_numpy": np.random.get_state(), "rng_python": random.getstate(),
-                       "rng_cuda": torch.cuda.get_rng_state() if use_cuda else None}, tmp, device)
-    os.replace(tmp, last_path)
+            "rng_cuda": torch.cuda.get_rng_state() if use_cuda else None}, tmp)
+    if principal:
+        os.replace(tmp, last_path)
 
 
 # ---------- Treino ----------
@@ -684,9 +702,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
         marker = ""
         if val_loss < best_val:
             best_val, evals_without_gain, marker = val_loss, 0, "  <- melhor, salvo"
-            if principal:
-                acelerador.salvar({"model": model.state_dict(), "config": cfg, "step": step,
-                                   "val_loss": val_loss}, best_path, device)
+            gravar({"model": model.state_dict(), "config": cfg, "step": step, "val_loss": val_loss}, best_path)
         elif step >= cfg.get("paciencia_desde", 0):
             evals_without_gain += 1
         print(f"step {step:>6} | val loss {val_loss:.4f} (ppl {math.exp(val_loss):.0f}) | "
@@ -739,7 +755,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
     scaler.update()
     tokens_feitos += tokens_por_passo
 
-    if step % 100 == 0:
+    if step % 100 == 0 or step == start_step + 10:  # no passo 10, já dá para ver a velocidade
         agora = time.time()
         valor = loss.item()  # em todos os processos (na TPU, ler o valor só no processo 0 pode travar os outros)
         print(f"step {step:>6} | train loss {valor * cfg['accum']:.4f} | "
