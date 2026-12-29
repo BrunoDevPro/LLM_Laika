@@ -127,7 +127,8 @@ last_path = out_dir / "pretrain_last.pt"
 # por passo são os mesmos de um acelerador só (a acumulação é dividida entre os processos).
 MUNDO, RANK, LOCAL = (int(os.environ.get(k, padrao)) for k, padrao in
                       (("WORLD_SIZE", "1"), ("RANK", "0"), ("LOCAL_RANK", "0")))
-distribuido, principal = MUNDO > 1, int(os.environ.get("RANK", "0")) == 0
+# LAIKA_DDP=1: usa o caminho de vários processos mesmo com um só (testes).
+distribuido, principal = MUNDO > 1 or os.environ.get("LAIKA_DDP") == "1", int(os.environ.get("RANK", "0")) == 0
 device = acelerador.escolher()  # cuda, tpu (TorchTPU, na v6e-1/v5e-1 do Colab) ou cpu
 use_cuda = device == "cuda"
 # O roteiro do Kaggle diz qual acelerador tem de ser: sem isto, uma TPU que falhasse ao iniciar deixaria o treino cair
@@ -692,6 +693,10 @@ model.train()
 antecipador = Antecipador(train_data, cfg["batch_size"], [0, start_step, RANK])
 limite = time.time() + args.horas * 3600 if args.horas else None
 parou_por_tempo = False
+# Além de a cada validação, o ponto de retomada é gravado de tempos em tempos: numa máquina lenta, 250 passos podem
+# levar mais de uma hora, e uma queda perderia tudo isso.
+SALVAR_A_CADA = float(os.environ.get("LAIKA_SALVAR_SEG") or 3600)
+ultimo_salvo = time.time()
 
 for step in range(start_step, cfg["max_steps"] + 1):
     for group in optimizer.param_groups:
@@ -713,6 +718,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
         if step == cfg["max_steps"]:
             break
         salvar_ultimo(step)
+        ultimo_salvo = time.time()
 
     # Limite de tempo (--horas): guarda o ponto de retomada e para. A decisão é a mesma em todos os processos.
     if limite and step % 10 == 0 and step > start_step:
@@ -722,6 +728,12 @@ for step in range(start_step, cfg["max_steps"] + 1):
             print(f"Limite de {args.horas:g} h: parado no passo {step:,} de {cfg['max_steps']:,}. Rode de novo com "
                   "--resume (MODO \"continuar\") para continuar daqui.", flush=True)
             break
+
+    if step % 10 == 0 and step > start_step:
+        if media_entre_processos(1.0 if time.time() - ultimo_salvo > SALVAR_A_CADA else 0.0) > 0:
+            salvar_ultimo(step)
+            ultimo_salvo = time.time()
+            print(f"Ponto de retomada salvo no passo {step:,}.", flush=True)
 
     while True:
         optimizer.zero_grad(set_to_none=True)
@@ -755,7 +767,7 @@ for step in range(start_step, cfg["max_steps"] + 1):
     scaler.update()
     tokens_feitos += tokens_por_passo
 
-    if step % 100 == 0 or step == start_step + 10:  # no passo 10, já dá para ver a velocidade
+    if step % 50 == 0 or step == start_step + 10:  # no passo 10, já dá para ver a velocidade
         agora = time.time()
         valor = loss.item()  # em todos os processos (na TPU, ler o valor só no processo 0 pode travar os outros)
         print(f"step {step:>6} | train loss {valor * cfg['accum']:.4f} | "
