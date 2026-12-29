@@ -25,7 +25,8 @@ def tpu_disponivel():
     try:
         torch.zeros(1, device="tpu")
         return True
-    except Exception:
+    except Exception as e:
+        print(f"Há o pacote da TPU, mas ela não respondeu: {e!r}", flush=True)
         return False
 
 
