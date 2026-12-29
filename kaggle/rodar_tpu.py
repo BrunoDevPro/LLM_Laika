@@ -115,8 +115,14 @@ def preparar_tpu():
     raise SystemExit("Nenhuma combinação de torch e torch_tpu funcionou. Mande este registro para o Claude.")
 
 
+_DA_TPU = set()  # variáveis que ambiente_tpu() criou (para renovar antes de cada lançamento)
+
+
 def ambiente_tpu():
     """As variáveis que o torchrun precisa na TPU (topologia, portas e quantos chips)."""
+    for nome in _DA_TPU:  # com elas definidas, o módulo devolveria as mesmas portas
+        os.environ.pop(nome, None)
+    antes = set(os.environ)
     codigo, saida, erro = saida_de([sys.executable, "-m", "torch.tpu.distributed"])
     if codigo != 0:
         raise SystemExit("torch.tpu.distributed falhou:\n" + erro[-2000:])
@@ -127,11 +133,15 @@ def ambiente_tpu():
     if "WORLD_SIZE" not in os.environ:
         raise SystemExit("torch.tpu.distributed não disse quantos chips há:\n" + saida)
     n = int(os.environ.pop("WORLD_SIZE"))
+    _DA_TPU.update(set(os.environ) - antes)
     falar(f"{n} chips. Topologia {os.environ.get('TORCH_TPU_TOPOLOGY')}")
     return n
 
 
 def treino(processos, extras, silencio_max, ambiente=None):
+    if _DA_TPU:  # TPU: portas novas a cada lançamento (as do anterior podem ainda estar ocupadas), depois de uma folga
+        time.sleep(20)
+        processos = ambiente_tpu()
     base = ["train.py", *extras]
     if processos > 1:
         comando = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={processos}", *base]
@@ -244,7 +254,7 @@ def main():
             cmd += ["--resume"] if modo == "continuar" or os.path.exists(f"{saida}/pretrain_last.pt") else []
         falar(f"TREINO (tentativa {tentativa + 1}, micro-lote {micro or 'automático'}, {restante:.1f} h de sessão)")
         comecou = time.time()
-        codigo = treino(processos, cmd, 2700, ambiente)
+        codigo = treino(processos, cmd, 5400, ambiente)  # 90 min sem saída: travou (mesmo lento, sai algo antes)
         if codigo == 0:
             break
         cedo = time.time() - comecou < 1800
