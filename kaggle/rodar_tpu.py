@@ -105,8 +105,10 @@ def preparar_tpu():
     for versoes in (["torch==2.15.*", "torch_tpu==0.3.0"], ["torch==2.14.*", "torch_tpu==0.3.0"],
                     ["torch==2.15.*", "torch_tpu==0.2.2"]):
         falar(f"Instalando {' '.join(versoes)}...")
-        rodar([sys.executable, "-m", "pip", "install", "-q", *versoes, "tokenizers<1",
+        rodar([sys.executable, "-m", "pip", "install", "-q", *versoes,
                "--extra-index-url", "https://download.pytorch.org/whl/cpu"])
+        # O mais novo abaixo da 1.0 (que removeu o trainers): lê qualquer tokenizer.json gravado antes.
+        rodar([sys.executable, "-m", "pip", "install", "-q", "-U", "tokenizers<1"])
         codigo, saida, erro = saida_de(conferir)
         if codigo == 0:
             falar("Acelerador conferido: " + saida.strip().splitlines()[-1])
